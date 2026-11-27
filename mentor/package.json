@@ -1,0 +1,27 @@
+{
+  "name": "code-hero-mentor",
+  "version": "2.1.0",
+  "description": "Free, local AI pair programmer: a floating character that reviews your code, watches your screen and talks to you.",
+  "private": true,
+  "type": "module",
+  "main": "app/main.js",
+  "scripts": {
+    "start": "electron .",
+    "terminal": "node index.js",
+    "test": "node --test tests/*.test.js ../kiritan-vscode/test/*.test.js",
+    "test:e2e": "node tests/e2e/stop.e2e.mjs && node tests/e2e/teach.e2e.mjs && node tests/e2e/smoke.e2e.mjs && node tests/e2e/voice.e2e.mjs && node tests/e2e/cloud.e2e.mjs && node tests/e2e/code.e2e.mjs && node tests/e2e/build.e2e.mjs",
+    "bench": "node bench/run.mjs",
+    "setup:whisper": "node scripts/setup-whisper.mjs",
+    "secrets:scan": "node scripts/scan-secrets.mjs"
+  },
+  "engines": {
+    "node": ">=20.11"
+  },
+  "devDependencies": {
+    "electron": "45.2.3"
+  },
+  "dependencies": {
+    "acorn": "8.19.0",
+    "pg": "8.23.1"
+  }
+}

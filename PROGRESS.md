@@ -1,0 +1,125 @@
+# Learning Progress
+
+**Current phase:** 0–1 (Tools + JavaScript basics)
+**Weekly time:** about 5 hours
+**Next up:** change the kiritan_checker password → save Lesson 01 → plan and build the shop API with Kiritan → first commit
+
+## Skills checklist
+
+### Phase 0: Tools
+- [x] Node, Git, Python installed
+- [ ] Terminal basics: cd, ls, mkdir
+- [ ] Git: init, status, add, commit, log
+- [ ] Push code to GitHub
+
+### Phase 1: JavaScript
+- [ ] Run a JS file with Node
+- [ ] Variables, strings, numbers, booleans
+- [ ] Functions
+- [ ] if / else
+- [ ] Arrays and loops
+- [ ] Objects
+- [ ] DOM (HTML + JS in the browser)
+- [ ] fetch and async/await
+
+## Session log
+
+### 2026-11-09: Kickoff
+- Set goals and picked the JavaScript-first roadmap.
+- Checked tools: Node v24, Git and Python are installed. Git is already configured.
+- Created the mentorship setup (CLAUDE.md, this log) and Lesson 01.
+- Next: do Lesson 01, get a code review, then make the first Git commit.
+
+### 2026-11-09: Free mentor app
+- Built CODE HERO Mentor (`mentor/`): a free local AI (Ollama, gemma3:4b) that reviews code on save, speaks with the Windows voice, answers questions and reads screenshots.
+- Tested it: it caught a missing `return` and an off-by-one loop bug, and read an error from a screenshot.
+- Optional later: `ollama pull gpt-oss:20b` for senior mode (about 14 GB).
+- Next: start the mentor, do Lesson 01 with it running, then make the first Git commit.
+
+### 2026-11-09: Floating Kiritan mentor (v2)
+- Upgraded the mentor to a floating window with 東北きりたん's portrait and VOICEVOX voice (GPU mode, about 0.4 s per sentence).
+- Added Review / Code / Today tabs, fix-line highlighting, the 👀 Look button with Windows OCR, screen watch (OCR + error patterns), and an EN/JP voice toggle.
+- Tested end to end: review in 4 s, voice played, window hidden from its own screenshots, 4/4 screen-watch test screens correct.
+- Next: double-click `Start-Mentor.cmd`, do Lesson 01 with Kiritan watching, then make the first Git commit.
+
+### 2026-11-10: Kiritan Phase 1 (stability and honesty)
+- Kiritan misdiagnosed the `print` bug in the first real session (invented an error, said "fixed"). That became the main regression test.
+- Built a fact layer (real checks plus a fact-checker), a priority queue with Stop, Learning vs Engineering Review modes, a test suite (43 tests), e2e tests and a model benchmark. Report: `mentor/docs/phase-1-report.md`.
+- Lesson 01 is still open: `hello.js` uses `print(...)`, which doesn't exist in JavaScript. Run `node hello.js`, read the error, and fix it.
+
+### 2026-11-10: Kiritan Phase 2 (VS Code awareness)
+- Kiritan now knows the file open in VS Code (including unsaved changes), the selection, VS Code's errors, and failed terminal commands. Extension: `kiritan-vscode/`. Report: `mentor/docs/phase-2-report.md`.
+- VS Code now underlines `print(...)` in red as you type. Hover over it to read the message. That's the same bug as in Lesson 01.
+- Two quick checks for you: run `node hello.js` in VS Code's terminal with Kiritan open, and right-click inside `greet` → *Kiritan: Explain this function*.
+
+### 2026-11-11: Kiritan Phase 3 (teaching engine)
+- Kiritan now teaches: 🎓 Teach (8 steps + quiz), 🤝 Pair (step by step), 🐞 Debug (from a real error), and a 💡 hint ladder (question → concept → pseudocode → blanks → solution only after trying). Report: `mentor/docs/phase-3-report.md`.
+- **Lesson 01 now has tests:** run `node --test` in `01-hello`. Your current code passes 1 of 6 (`greet` is right; `print` crashes the rest).
+- **New Lesson 02** (`02-scores`): arrays, loops and edge cases, with 9 tests.
+- Next: fix Lesson 01 with the tests, try 🐞 Debug on the crash, then start Lesson 02.
+
+### 2026-11-11: Kiritan Phase 4 (voice tutoring)
+- You can now **talk to Kiritan**: press 🎤 or **Ctrl + Alt + Space**, speak, press again. It works offline with the speech recognizer built into Windows. Try "teach me loops", "run the tests", "more help" and "next step". Report: `mentor/docs/phase-4-report.md`.
+- She now speaks sentence by sentence (she starts sooner), never reads code aloud, and has ⏸ / ▶ and a speed button under her bubble.
+- Optional: `npm run setup:whisper` (inside `mentor/`) shows what the more accurate Whisper recognizer would download (about 157 MB). Nothing is installed unless you add `-- --yes`.
+- A QA lesson from this phase: the recognizer heard the test file perfectly but heard **nothing** through the mic. Saving and comparing the recorded audio showed the browser's "noise removal" was damaging clear speech. Comparing the input and output of each step is how you find where a bug enters.
+- Next: fix Lesson 01 out loud. Say "debug this" with `hello.js` open, follow her steps, then say "run the tests".
+
+### 2026-11-13: Kiritan Phase 4.5 (Groq brain + Code with me)
+- You asked for a mentor that **codes with you**, not one that only reads your screen. Built: **Groq as the main brain** (free plan, `gpt-oss-120b`) with your laptop's model as backup, and **Code with me**: 🔧 Fix my code, ✍ Write it, 🧪 Write tests, ✍ Write this step. You see a diff, she shows what was really checked, and you Accept or Reject. In `lessons/` she asks "hint first?" first. Report: `mentor/docs/phase-4.5-report.md`.
+- **What you learned (CTO thinking):**
+  - **Single point of failure.** Your first answer ("Groq is better for coding") was a reason to *use* Groq, not to *keep* Ollama. The full answer: never let one outside service be able to stop your product (no internet, limits, free plans ending).
+  - **API keys are secrets.** They go in `.env`, never in code, chat or Git.
+- **Good news:** your unsaved `hello.js` in VS Code now uses `console.log` instead of `print`. **Save it (Ctrl+S)** so the tests can see it.
+- **Waiting on you:** the real Groq benchmark needs your key. Copy `mentor/.env.example` to `mentor/.env` and paste your key from console.groq.com. Then I run the benchmark (or you can: see README → Tests).
+- **2-minute QA check, after reloading VS Code** (Ctrl+Shift+P → "Developer: Reload Window"):
+  1. Create `projects/try/math.js` containing `function add(a, b) { return a - b }`.
+  2. Hover the code, open 💡 or the right-click menu, and pick **Kiritan: Fix this**.
+  3. Check that a diff opens, press **Accept**, then **Ctrl+Z**.
+  4. Write down anything that felt wrong. That's your bug report.
+- Next: save `hello.js` and run its tests. Then try **✍ Write this step** in a tiny project (for example, a function that finds the biggest number), and **read every diff before you accept it**.
+
+### 2026-11-13 → 19: Kiritan Phase 4.6 (senior build partner)
+- You said something was missing, and your log showed why: **Learning Mode hid the code Groq wrote for your shopping API**, and Code with me refused your backend (it's outside CODE_HERO). Both fixed.
+- Then built what you asked for. Report: `mentor/docs/phase-4.6-report.md`.
+  - **🟢 Live comments:** she names what you write in technical terms as you type ("Express route handler", "object destructuring") and warns about **SQL injection**.
+  - **🏗 Plan a project:** file tree, PostgreSQL tables, endpoints, steps, then **🏗 Build this step**, with teaching notes on every file.
+  - **🐘 SQL checks** on your own PostgreSQL 18.
+  - **📝 Commit coach:** commit messages and Git safety. You run the commands.
+- **What you learned:**
+  - **pgAdmin isn't the database:** it's a tool to manage the PostgreSQL *server* (you already had PostgreSQL 18 running).
+  - **Defense in depth:** your database had 3 layers of protection (localhost-only rules, a password, the firewall).
+  - **Least privilege:** an app gets its own user that can only touch its own database, never the `postgres` superuser.
+  - **`.env` vs `.env.example`:** real secrets vs the shareable template. (You put the key in the wrong one once; now you know why it matters.)
+  - **SQL injection:** gluing user input into SQL text lets an attacker change the command. Use `$1` placeholders.
+- **What was hard:** knowing what's missing when a tool "almost" works. Reading Kiritan's own log was what found the real bug: evidence beats guessing.
+- **Next session (about 60 minutes):**
+  1. **3-minute setup:** in pgAdmin, run the 2 SQL lines from README → PostgreSQL (one at a time), then add `KIRITAN_DATABASE_URL=...` to `mentor/.env`.
+  2. Reload VS Code (Ctrl+Shift+P → "Developer: Reload Window") and restart Kiritan.
+  3. **Save `hello.js`** (it's still unsaved with `console.log`; on disk it still says `print`).
+  4. Type *"a shopping API with products and orders, using PostgreSQL"* → 🏗 Plan a project → Start building → 🏗 Build this step 1 → `npm install` → run it → 📝 Commit coach → `git init` and your **first commit**.
+
+### 2026-11-28: PostgreSQL set up for Kiritan
+- Created the `kiritan_checker` user and the `kiritan_sandbox` database in pgAdmin. Kiritan's SQL checks now run on your **PostgreSQL 18.4**: all 7 database tests pass, including the real one (bad SQL caught on the right line, nothing left behind, password never shown).
+- **What you learned:**
+  - pgAdmin's Query Tool Workspace needs a server connection (Host `localhost`, Port `5432`, User `postgres`).
+  - **Transactions and atomicity:** running both lines together gave `CREATE DATABASE cannot run inside a transaction block` (SQL state 25001), and the whole block was undone, line 1 too. All-or-nothing is the "A" in **ACID**.
+  - **Default credentials:** you used the example password from the README. It's harmless here (localhost only, limited user), but a known password is a classic security mistake. Kiritan now warns about it at startup.
+- **Next:** change the password (`ALTER ROLE kiritan_checker PASSWORD '...';` in pgAdmin, then update `mentor/.env`), restart Kiritan, save `hello.js`, then plan the shop API.
+
+### 2026-11-28: Kiritan 2.0, M0 Step 0 (foundation before Git)
+- Approved the M0 design (v2 + adjustments A–D). Plan: `mentor/docs/m0-plan.md`. Exact test baseline: `mentor/docs/m0-baseline.md`.
+- Step 0 built the safety net for your first commit:
+  - a secret scanner for **staged** files (`npm --prefix mentor run secrets:scan`)
+  - a pre-commit hook that stops a commit with a secret
+  - better `.gitignore` rules
+  - `.gitattributes` for line endings
+  - `privacy.js`, the one place for finding and hiding secrets
+- A dry run on a throwaway copy showed what your first scan would say. It found 8 false alarms, which are now tuned away and covered by tests, and confirmed `.env` is ignored.
+- **What you learned:**
+  - **staged vs working tree** (a fix you didn't `git add` again isn't in the commit)
+  - **precision vs recall** in security scanners
+  - **line endings** (LF vs CRLF)
+  - why **documentation examples must use obvious placeholders**
+  - why a **test baseline must be measured, not remembered**
+- **Next (Step 1, yours):** follow "Step 1" in `mentor/docs/m0-plan.md`: `git init`, check the ignored files, `git add .`, run the secret scan, read the staged list, make your first commit, then turn on the hook.

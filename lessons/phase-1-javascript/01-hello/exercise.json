@@ -1,0 +1,74 @@
+{
+  "id": "phase-1/01-hello",
+  "title": "Your first JavaScript program",
+  "file": "hello.js",
+  "tests": "tests/hello.test.js",
+  "concepts": ["console-output", "variables", "template-strings", "functions", "parameters-return", "default-parameters"],
+  "steps": [
+    {
+      "id": "run",
+      "title": "The file runs without crashing",
+      "concept": "errors",
+      "hints": [
+        "Run node hello.js. What is the first line of the error, and which line number does it point to?",
+        "A ReferenceError means JavaScript can't find a name. Some languages have a print function, but JavaScript doesn't. It has a different, built-in tool for printing.",
+        "1. Find every line where you print something.\n2. Replace the printing function's name with JavaScript's built-in printing tool (it's in the lesson's Concepts section).\n3. Save, then run the file again.",
+        "```js\n___.___(a);   // JavaScript's printing tool: c______ dot l__\n```"
+      ],
+      "solution": "console.log(a);",
+      "solutionExplain": "console.log is JavaScript's built-in way to print. print() exists in Python, not in JavaScript, so Node stops with ReferenceError: print is not defined. Replace print with console.log on every printing line."
+    },
+    {
+      "id": "task1",
+      "title": "Print Hello, CODE_HERO!",
+      "concept": "console-output",
+      "hints": [
+        "Which exact text does the test expect? Compare it with yours, character by character.",
+        "console.log prints exactly the text you give it, so the spelling, capital letters and punctuation all have to match.",
+        "1. Put the exact text Hello, CODE_HERO! inside quotes.\n2. Pass it to the printing tool.",
+        "```js\nconsole.log(\"___\");\n```"
+      ],
+      "solution": "console.log(\"Hello, CODE_HERO!\");",
+      "solutionExplain": "The text inside the quotes is printed exactly as written, including the comma and the exclamation mark."
+    },
+    {
+      "id": "task2",
+      "title": "One sentence with a template string",
+      "concept": "template-strings",
+      "hints": [
+        "Which character starts a template string, and how do you put a variable inside it?",
+        "Template strings use backticks instead of quotes. Inside them, a dollar sign with curly braces puts a variable's value into the text.",
+        "1. Start the text with a backtick.\n2. Write your sentence, putting name and dreamJob inside dollar-curly-braces.\n3. End with a backtick and print it.",
+        "```js\nconsole.log(`My name is ${___} and my dream job is ${___}.`);\n```"
+      ],
+      "solution": "console.log(`My name is ${name} and my dream job is ${dreamJob}.`);",
+      "solutionExplain": "Backticks make a template string, and each ${...} is replaced by the variable's value. It reads like the final sentence, which makes it easier to get right than joining pieces with +."
+    },
+    {
+      "id": "task3",
+      "title": "greet(name) returns a greeting, called 3 times",
+      "concept": "parameters-return",
+      "hints": [
+        "Does your greet give the text back, or does it print it? Which one does the test need?",
+        "return sends a value back to whoever called the function. Then the caller can print it, save it, or use it.",
+        "1. Inside greet, build the greeting text with the name in it.\n2. Return that text.\n3. Outside the function, print the result of greet for three different names.",
+        "```js\nfunction greet(name) {\n  return `Hello, ${___}!`;\n}\nconsole.log(greet(\"___\"));\n```"
+      ],
+      "solution": "function greet(name) {\n  return `Hello, ${name}!`;\n}\n\nconsole.log(greet(\"Alice\"));\nconsole.log(greet(\"Bob\"));\nconsole.log(greet(\"Charlie\"));",
+      "solutionExplain": "greet returns the text instead of printing it, so whoever calls it decides what to do with it. Here each result is printed with console.log."
+    },
+    {
+      "id": "task4",
+      "title": "QA challenge: greet() with no name",
+      "concept": "default-parameters",
+      "hints": [
+        "What do you see when you call greet() with no name? Where does that word come from?",
+        "When an argument is missing, the parameter is undefined. A default parameter gives it a value when nothing is passed.",
+        "Give the name parameter a default value of stranger, so that calling greet with nothing returns Hello, stranger!",
+        "```js\nfunction greet(name = \"___\") {\n  return `Hello, ${name}!`;\n}\n```"
+      ],
+      "solution": "function greet(name = \"stranger\") {\n  return `Hello, ${name}!`;\n}",
+      "solutionExplain": "name = \"stranger\" is a default parameter: it's only used when greet is called without a name. Without it, name is undefined and you get \"Hello, undefined!\". Testing with missing input is exactly the kind of edge case a QA tester checks."
+    }
+  ]
+}

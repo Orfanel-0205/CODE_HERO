@@ -1,0 +1,38 @@
+{
+  "ollamaUrl": "http://localhost:11434",
+  "everydayModel": "gemma3:4b",
+  "seniorModel": "gpt-oss:20b",
+  "visionModel": "gemma3:4b",
+  "watchFolders": ["lessons", "projects"],
+  "autoReview": true,
+
+  "characterName": "Kiritan",
+  "voice": true,
+  "voiceEngine": "voicevox",
+  "voiceLanguage": "english",
+  "voicevox": {
+    "url": "http://127.0.0.1:50021",
+    "speakerId": 108,
+    "speakerUuid": "1bd6b32b-d650-4072-bbe5-1d0ef4aaa28b",
+    "speed": 1.0,
+    "enginePath": "",
+    "useGpu": true,
+    "autoStart": true
+  },
+
+  "screenWatch": {
+    "enabledAtStart": false,
+    "everySeconds": 60,
+    "apps": ["Code", "Cursor", "WindowsTerminal", "powershell", "pwsh", "cmd"],
+    "minChangeBits": 12,
+    "speakCooldownSeconds": 120
+  },
+  "hideFromScreenshots": true,
+
+  "voiceRate": 0,
+  "voiceName": "",
+  "waitAfterSaveSeconds": 3,
+  "keepModelLoadedMinutes": 5,
+  "contextSize": 4096,
+  "maxFileKB": 60
+}

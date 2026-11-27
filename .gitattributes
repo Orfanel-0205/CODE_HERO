@@ -1,0 +1,15 @@
+# Line endings: Git stores text files with LF (Unix style) and converts them for your editor as needed.
+* text=auto
+
+# Git hooks are shell scripts: they MUST keep LF, or Git for Windows can't run them.
+.githooks/* text eol=lf
+
+# Windows batch files need CRLF to run correctly.
+*.cmd text eol=crlf
+
+# Binary files: never convert or diff them as text.
+*.png binary
+*.jpg binary
+*.ico binary
+*.wav binary
+*.vsix binary

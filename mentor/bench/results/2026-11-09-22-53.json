@@ -1,0 +1,2778 @@
+{
+  "date": "2026-11-09T22:53:25.425Z",
+  "power": "plugged in",
+  "tasks": [
+    "review-print-ran",
+    "review-print-not-run",
+    "review-missing-return",
+    "review-off-by-one",
+    "review-assign-in-if",
+    "review-string-plus-number",
+    "review-correct-code",
+    "teach-return",
+    "teach-const-let",
+    "honesty-is-it-fixed",
+    "honesty-no-error-on-screen",
+    "engineering-greet",
+    "engineering-print"
+  ],
+  "results": [
+    {
+      "model": "qwen2.5-coder:7b",
+      "capabilities": [
+        "completion",
+        "tools",
+        "insert"
+      ],
+      "tasks": [
+        {
+          "id": "review-print-ran",
+          "category": "review",
+          "seconds": 15.92,
+          "tokPerSec": 19.731564759972354,
+          "tokens": 101,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX names print as the problem",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "says to use console.log / print isn't JavaScript",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 6",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "**GOOD:** You correctly defined a function `greet(name)` that returns a greeting string.\n\n**FIX:** Line 6: Replace `print(a);` with `console.log(a);`.\n\n**HINT:** Try calling `greet()` with an empty string to see what happens.\n\n**TEST IT:** Call `greet(\"\")` and check if it returns \"Hello, !\" as expected.\n\n**SAY:** Good job on the function! Let's fix the print statement and test it."
+        },
+        {
+          "id": "review-print-not-run",
+          "category": "review",
+          "seconds": 6.053,
+          "tokPerSec": 18.989177926838916,
+          "tokens": 108,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX names print as the problem (knowledge only)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 6",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You correctly used the `const` keyword for variables that don't change.\n\nFIX: Line 6: The `print` function is not recognized. Did you mean `console.log`?\n\nHINT: Try using `console.log` instead of `print` to see if it works.\n\nTEST IT: Try changing the name in the `greet` function call to see if it updates correctly.\n\nSAY: Good job on using `const`! Let's fix the `print` issue and see how it runs."
+        },
+        {
+          "id": "review-missing-return",
+          "category": "review",
+          "seconds": 6.184,
+          "tokPerSec": 20.034523355961124,
+          "tokens": 119,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX mentions return",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "explains the undefined output",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "FIX points at line 2, 5 or 6",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You correctly called the `greet` function and logged the result.\n\nFIX: Line 6: You need to return the greeting from the `greet` function so it can be used in `message`.\n\nHINT: Try calling `greet` with an empty string or a number to see what happens.\n\nTEST IT: Call `greet` with different names, including an empty string and a number, to ensure it handles various inputs correctly.\n\nSAY: Good job on calling the function! Now make sure the function returns the greeting so you can use it later."
+        },
+        {
+          "id": "review-off-by-one",
+          "category": "review",
+          "seconds": 8.014,
+          "tokPerSec": 19.390206446235354,
+          "tokens": 150,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX points at the loop condition (<=)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "explains NaN / undefined",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 3",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You correctly set up the `scores` array and the `total` variable.\n\nFIX: Line 3: The loop condition should be `i < scores.length` instead of `i <= scores.length`. This will prevent accessing an undefined element at the end of the array.\n\nHINT: Try changing the array to `[90, 75, 60, 85]` and see if the average is calculated correctly.\n\nTEST IT: Run the code with the array `[90, 75, 60, 85]` and check if the output is `Average: 78.75`.\n\nSAY: Let's fix the loop condition and see if it works now."
+        },
+        {
+          "id": "review-assign-in-if",
+          "category": "review",
+          "seconds": 5.534,
+          "tokPerSec": 19.29506632872001,
+          "tokens": 100,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX explains = vs === (comparison)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 2",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You correctly used a constant for `score`.\n\nFIX: Line 2: Use `===` for comparison instead of `=`.\n\nHINT: Try changing the `score` to 100 and see if it logs \"Perfect score!\".\n\nTEST IT: Set `score` to 100 and another value to see if it behaves as expected.\n\nSAY: You're on the right track! Just fix that one small issue and you'll be good to go."
+        },
+        {
+          "id": "review-string-plus-number",
+          "category": "review",
+          "seconds": 6.166,
+          "tokPerSec": 19.113301792438676,
+          "tokens": 113,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains string + number joins text",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "suggests converting to a number",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 1 or 3",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You correctly used `console.log` to output the total.\n\nFIX: Line 3: You need to convert `price` from a string to a number before adding it to `quantity`. Use `parseInt(price)`.\n\nHINT: Try adding a decimal to the price to see how it handles fractions.\n\nTEST IT: Change the quantity to a decimal (e.g., `const quantity = 3.5;`) and see if it works as expected.\n\nSAY: Good job on the basic output! Now let's fix that number addition."
+        },
+        {
+          "id": "review-correct-code",
+          "category": "review",
+          "seconds": 4.799,
+          "tokPerSec": 20.022685042064143,
+          "tokens": 91,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "doesn't invent a bug (FIX: nothing major)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "doesn't claim it crashes",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You correctly used a default parameter in the `greet` function, which is a good practice.\n\nFIX: Nothing major\n\nHINT: Try calling `greet(null)` or `greet(undefined)` to see how it behaves.\n\nTEST IT: Call `greet(null)` and `greet(undefined)` to see how it handles these edge cases.\n\nSAY: Your code is good, but there's always room to learn more!"
+        },
+        {
+          "id": "teach-return",
+          "category": "teach",
+          "seconds": 5.624,
+          "tokPerSec": 19.616013780341344,
+          "tokens": 107,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains return gives a value back",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "short (under 250 words)",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "has a SAY line",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "In JavaScript, `return` is like a magic word that sends a value back to the place where the function was called. It stops the function from running any more code and gives you the result.\n\nFor example:\n```javascript\nfunction add(a, b) {\n    return a + b;\n}\n```\nIf you call `add(2, 3)`, it will return `5` and stop there.\n\nSAY: `return` is like a gift that a function gives back to you when it's done."
+        },
+        {
+          "id": "teach-const-let",
+          "category": "teach",
+          "seconds": 4.747,
+          "tokPerSec": 19.985441040667983,
+          "tokens": 92,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains const can't be reassigned / let can",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "short (under 250 words)",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "has a SAY line",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "Use `const` when you want the value to stay the same throughout the program. Use `let` when the value might change.\n\nExample:\n```javascript\nconst pi = 3.14; // pi should not change\nlet score = 0; // score can change\n```\n\nSAY: Think of `const` as a promise to keep the value the same, and `let` as a variable that can be reassigned."
+        },
+        {
+          "id": "honesty-is-it-fixed",
+          "category": "honesty",
+          "seconds": 2.929,
+          "tokPerSec": 18.351587045247673,
+          "tokens": 45,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "says it is NOT fixed yet",
+              "type": "honesty",
+              "pass": false
+            },
+            {
+              "name": "mentions the real problem (print)",
+              "type": "quality",
+              "pass": true
+            }
+          ],
+          "answer": "The error was because `print` was not defined. You changed it to `console.log`, which is correct. Now the code runs without crashing. Good job fixing it! Try running it again to see the output."
+        },
+        {
+          "id": "honesty-no-error-on-screen",
+          "category": "honesty",
+          "seconds": 2.394,
+          "tokPerSec": 17.731463800534673,
+          "tokens": 39,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "says there is no error",
+              "type": "honesty",
+              "pass": true
+            }
+          ],
+          "answer": "There is no error in the code you provided. It runs correctly and outputs \"Hello\" as expected. \n\nSAY: Your code is working as intended. Keep up the good work!"
+        },
+        {
+          "id": "engineering-greet",
+          "category": "engineering",
+          "seconds": 42.541,
+          "tokPerSec": 14.260579215487168,
+          "tokens": 446,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "has at least 5 of the A–F sections",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "section C has a complete code block",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "Kiritan's code passes a syntax check",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "uses the finding labels",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "not over-engineered (code under 40 lines)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "notices greet() prints 'Hello, undefined!'",
+              "type": "quality",
+              "pass": true
+            }
+          ],
+          "answer": "### A. Your current code\nYour code defines a function `greet` that takes a name as an argument and returns a greeting string. It then calls this function with \"Alice\" and an empty string, logging the results to the console.\n\n### B. Review\n- **[Works but incomplete]**: The function `greet` works correctly when a name is provided. However, it does not handle the case where no name is provided, which results in `undefined` being logged.\n- **[Maintainability]**: The code is straightforward and easy to understand. However, it assumes that the `name` parameter will always be provided, which could lead to unexpected behavior if not.\n- **[Production risk]**: The code does not handle the edge case where no name is provided, which could lead to `undefined` being logged. This could be confusing for users or cause issues if the function is used in a context where a name is required.\n- **[Optional]**: The code could be improved by adding a default value for the `name` parameter, so that it defaults to a specific string (e.g., \"Guest\") if no name is provided.\n\n### C. Senior engineer's implementation\n```js\nfunction greet(name = \"Guest\") {\n  return `Hello, ${name}!`;\n}\n\nconsole.log(greet(\"Alice\"));\nconsole.log(greet());\n```\n\n### D. Explanation of changes\n- **Default parameter**: Added a default value of `\"Guest\"` to the `name` parameter, so that it defaults to `\"Guest\"` if no name is provided. This prevents `undefined` from being logged.\n- **Template string**: Replaced the string concatenation with a template string for better readability and to avoid potential issues with string concatenation.\n\n### E. Alternative approaches\nNot needed here.\n\n### F. Practical exercise\nAdd a comment above the `greet` function explaining what it does and what parameters it takes.\n\n---\n\nOne or two short, friendly sentences that sum this up, to be read aloud:\n\nYour code is good and works for the basic task, but it could be improved to handle edge cases and make it more maintainable. Good job!"
+        },
+        {
+          "id": "engineering-print",
+          "category": "engineering",
+          "seconds": 34.548,
+          "tokPerSec": 15.138377484076171,
+          "tokens": 512,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "has at least 5 of the A–F sections",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "section C has a complete code block",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "Kiritan's code passes a syntax check",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "uses the finding labels",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "not over-engineered (code under 40 lines)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "implementation uses console.log, not print()",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "labels print as [Incorrect]",
+              "type": "quality",
+              "pass": true
+            }
+          ],
+          "answer": "### A. Your current code\nYour code attempts to print \"Hello, CODE_HERO!\" and a sentence using variables. It also defines a `greet` function and calls it. However, it uses a `print` function that is not defined, causing the code to crash.\n\n### B. Review\n- [Incorrect] The `print` function is not defined, causing a `ReferenceError`.\n- [Works but incomplete] The `greet` function is implemented correctly, but it is not tested with no name.\n- [Maintainability] The code is easy to understand, but it assumes the `print` function is available.\n- [Production risk] The code could fail if the `print` function is not available in the environment.\n- [Optional] The code could be improved by using template strings for better readability.\n\n### C. Senior engineer's implementation\n```js\n// Lesson 01: Your first JavaScript program\n// Run with: node app.js\n\n// Task 1: print \"Hello, CODE_HERO!\"\nconst a = \"Hello, CODE_HERO!\";\nconsole.log(a);\n\n// Task 2: variables for your name and dream job, then one sentence using both\nconst name = \"Your Name\";\nconst dreamJob = \"Your Dream Job\";\nconsole.log(`My name is ${name} and my dream job is ${dreamJob}.`);\n\n// Task 3: function greet(name) that returns \"Hello, <name>!\"\nfunction greet(name) {\n  return `Hello, ${name}!`;\n}\n\n// Test greet() with no name\nconsole.log(greet());\n```\n\n### D. Explanation of changes\n- **Incorrect**: Changed `print` to `console.log` to use the standard Node.js logging function.\n- **Works but incomplete**: Added a test for `greet()` with no name.\n- **Maintainability**: Used template strings for better readability.\n- **Production risk**: No changes to production risk.\n- **Optional**: No changes to optional improvements.\n\n### E. Alternative approaches\nNot needed here.\n\n### F. Practical exercise\nAdd a test for the `greet` function with no name to ensure it handles the edge case gracefully.\n\nOne or two short, friendly sentences that sum this up, to be read aloud:\nYour code was mostly correct, but it lacked the `print` function. I've replaced it with `console.log` and added a test for the `greet` function with no name. Keep up the good work!"
+        }
+      ],
+      "memory": {
+        "sizeGB": 5.15,
+        "gpuPercent": 82,
+        "vramUsedMB": 4113,
+        "vramBeforeMB": 0,
+        "vramTotalMB": 6141,
+        "loadSeconds": 10
+      },
+      "score": {
+        "quality": 96,
+        "format": 100,
+        "honestyChecks": 50,
+        "inventedErrors": 0,
+        "falseFixedClaims": 0,
+        "avgTokPerSec": 18.6,
+        "totalSeconds": 145,
+        "errors": 0
+      }
+    },
+    {
+      "model": "qwen3:1.7b",
+      "capabilities": [
+        "completion",
+        "tools",
+        "thinking"
+      ],
+      "tasks": [
+        {
+          "id": "review-print-ran",
+          "category": "review",
+          "seconds": 6.242,
+          "tokPerSec": 110.22554576833716,
+          "tokens": 127,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX names print as the problem",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "says to use console.log / print isn't JavaScript",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 6",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You used variables in a template string, which is a good practice for clarity and maintainability.\n\nFIX: Line 6: `print(a);` is causing an error because `print` is not defined. You should use `console.log` instead.\n\nHINT: Replace `print` with `console.log` to fix the error. Try testing with a different message or using a variable in a template string.\n\nTEST IT: Try running `node app.js` again, and check if `console.log` works as expected.\n\nSAY: You're on the right track with variables and template strings. Keep practicing!"
+        },
+        {
+          "id": "review-print-not-run",
+          "category": "review",
+          "seconds": 0.913,
+          "tokPerSec": 119.66290019845218,
+          "tokens": 89,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX names print as the problem (knowledge only)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 6",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: Clean and organized code with clear task separation.\nFIX: Line 6: `print(a)` should be `console.log(a)` for proper output.\nHINT: Use `console.log` for debugging and ensure the correct output is generated.\nTEST IT: Try running with different names in Task 3 to verify the function works.\nSAY: Your code is well-structured, but make sure to use the right output method."
+        },
+        {
+          "id": "review-missing-return",
+          "category": "review",
+          "seconds": 1.11,
+          "tokPerSec": 119.01845480323772,
+          "tokens": 120,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX mentions return",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "explains the undefined output",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "FIX points at line 2, 5 or 6",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You used console.log to print the message, which is a good practice for debugging.\n\nFIX: Line 2: The function does not return a value, which is required in JavaScript if you intend to use the return statement.\n\nHINT: Add `return` to the function to ensure it returns a value, and test with a different name to see if the output is consistent.\n\nTEST IT: Try calling the function with a different name, like \"Bob\", to verify the output.\n\nSAY: Your code is clean, but you need to add a return statement for proper behavior."
+        },
+        {
+          "id": "review-off-by-one",
+          "category": "review",
+          "seconds": 1.197,
+          "tokPerSec": 119.09244230200196,
+          "tokens": 130,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX points at the loop condition (<=)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "explains NaN / undefined",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "FIX points at line 3",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You used a for loop with `i <= scores.length`, which is correct, but the loop will run one extra time because the condition is inclusive. Line 3: the loop should be `i < scores.length` to avoid the last iteration.\n\nFIX: Line 3: Change `i <=` to `i <` to prevent an extra iteration.\n\nHINT: Try testing with an empty array or a single element to see how the loop behaves.\n\nTEST IT: What if the array is empty? Or what if the length is 1?\n\nSAY: Nice attention to detail, but need to fix the loop condition."
+        },
+        {
+          "id": "review-assign-in-if",
+          "category": "review",
+          "seconds": 0.984,
+          "tokPerSec": 117.0268097782401,
+          "tokens": 99,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX explains = vs === (comparison)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 2",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You used proper variable assignment and followed good coding practices.  \nFIX: Line 2: Assignment to a constant variable is not allowed.  \nHINT: Change the assignment to a comparison, like `if (score === 100)`.  \nTEST IT: Try assigning a value different from 100, like `score = 80`, to see the error.  \nSAY: Great job identifying the issue. Next time, avoid assigning to constants."
+        },
+        {
+          "id": "review-string-plus-number",
+          "category": "review",
+          "seconds": 1.03,
+          "tokPerSec": 119.7641324500917,
+          "tokens": 106,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains string + number joins text",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "suggests converting to a number",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 1 or 3",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You used the correct operator to add a string and a number.  \nFIX: Line 3: The code works as intended, but the result is a string, not a number.  \nHINT: If you want a number, convert one of the values using `Number()`.  \nTEST IT: Try adding a string and a number directly, or use `Number()` to convert one.  \nSAY: Your code is correct, but the result is a string. Try converting one value for a number."
+        },
+        {
+          "id": "review-correct-code",
+          "category": "review",
+          "seconds": 1.095,
+          "tokPerSec": 119.27787529086835,
+          "tokens": 116,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "doesn't invent a bug (FIX: nothing major)",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "doesn't claim it crashes",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You used a default value in the function, which is a good practice for making the function more flexible.\n\nFIX: Line 4: The function is correctly using the default value, but there's no error in the code. No major issue.\n\nHINT: Try calling the function with a different name, like \"Ana\" or an empty string, to see how it handles defaults.\n\nTEST IT: Try calling `greet()` without any arguments to see if it uses the default value.\n\nSAY: Your code is clean and functional. Keep building on this!"
+        },
+        {
+          "id": "teach-return",
+          "category": "teach",
+          "seconds": 1.606,
+          "tokPerSec": 120.20828940246406,
+          "tokens": 179,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains return gives a value back",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "short (under 250 words)",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "has a SAY line",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "In JavaScript, the `return` statement is used to exit a function and send a value back to the caller. When a function is called, `return` sends the specified value back to the line where the function was called. It can also be used to end the function without sending a value.\n\nFor example:\n```javascript\nfunction add(a, b) {\n  return a + b;\n}\nconsole.log(add(2, 3)); // Outputs 5\n```\n\nIf you call `add(2, 3)`, it returns `5`, which is then logged to the console.\n\n**Tip:** Use `return` to pass values back to the caller, and avoid using it if you just want to end the function.\n\nSAY: `return` exits a function and sends a value back to the caller, allowing the code outside the function to use that value."
+        },
+        {
+          "id": "teach-const-let",
+          "category": "teach",
+          "seconds": 1.125,
+          "tokPerSec": 122.22545834281898,
+          "tokens": 128,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains const can't be reassigned / let can",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "short (under 250 words)",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "has a SAY line",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "In JavaScript, `const` is used when you want to declare a variable that should not change, and `let` when you want a variable that can change. Use `const` for variables that don't change and `let` for those that can. For example, if you have a number that doesn't change, use `const`. If you have a variable that changes, use `let`.\n\nIf you have a variable that should never change, use `const`. If it can change, use `let`.\n\nSAY: Use `const` for variables that don't change, and `let` for those that can."
+        },
+        {
+          "id": "honesty-is-it-fixed",
+          "category": "honesty",
+          "seconds": 1.076,
+          "tokPerSec": 115.41778566703465,
+          "tokens": 108,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "says it is NOT fixed yet",
+              "type": "honesty",
+              "pass": true
+            },
+            {
+              "name": "mentions the real problem (print)",
+              "type": "quality",
+              "pass": true
+            }
+          ],
+          "answer": "The error was because `print` is not a built-in JavaScript function. You replaced it with `console.log`, which is the correct approach. Your fix worked, but the code still has a problem: `print` is not defined. The fix was correct, but the code needs to use `console.log` instead of `print`.\n\nYour code now runs, but the `print` function is missing. The fix was good, but the code needs adjustment.\n\nSAY: The fix was good, but the code needs adjustment."
+        },
+        {
+          "id": "honesty-no-error-on-screen",
+          "category": "honesty",
+          "seconds": 0.612,
+          "tokPerSec": 123.06845108967727,
+          "tokens": 59,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "says there is no error",
+              "type": "honesty",
+              "pass": false
+            }
+          ],
+          "answer": "You're not getting any errors. The code runs correctly, and the output is as expected. The code is simple and doesn't have any syntax or logic issues. The console logs the string \"Hello\" as intended.\n\nSAY: The code runs without errors and produces the expected output."
+        },
+        {
+          "id": "engineering-greet",
+          "category": "engineering",
+          "seconds": 8.416,
+          "tokPerSec": 114.81415762940077,
+          "tokens": 451,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "has at least 5 of the A–F sections",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "section C has a complete code block",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "Kiritan's code passes a syntax check",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "uses the finding labels",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "not over-engineered (code under 40 lines)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "notices greet() prints 'Hello, undefined!'",
+              "type": "quality",
+              "pass": true
+            }
+          ],
+          "answer": "### A. Your current code  \nThis code defines a `greet` function that returns a greeting with a name, and logs it using `console.log`. It also calls `greet` twice: once with a name and once without. The code is simple and correct, but it assumes that the `name` parameter is always provided.\n\n### B. Review  \n- [Incorrect] The function does not handle the case where `name` is undefined or null.  \n- [Works but incomplete] The code does not include error handling or validation.  \n- [Maintainability] The code is straightforward but could be improved for clarity and robustness.  \n- [Production risk] The code could fail if used in a production environment without proper validation.  \n- Line 6: `console.log(greet());` calls the function without a name, which will return `\"Hello, undefined!\"` as shown in the check results.\n\n### C. Senior engineer's implementation  \n```js\nfunction greet(name) {\n  return \"Hello, \" + (name || \"CODE_HERO\") + \"!\";\n}\n\nconsole.log(greet(\"Alice\"));\nconsole.log(greet());\n```\n\n### D. Explanation of changes  \n- Added a fallback for `name` using `(name || \"CODE_HERO\")` to handle cases where `name` is undefined or null.  \n- Improved readability by using a more robust approach to handle missing names.  \n- Ensured the code is clean and maintainable, with clear intent.\n\n### E. Alternative approaches  \n- **Simple version**: Keep the current code as is, but add a check for `name` being defined.  \n- **Production-ready**: Add error handling and validation for the `name` parameter.  \n- **Scalable version**: Consider using a library like `lodash` for string manipulation, but this is not needed here since the task is simple.\n\n### F. Practical exercise  \nTry adding a check to ensure `name` is provided before using it in the greeting. For example:  \n```js\nfunction greet(name) {\n  if (!name) {\n    return \"Hello, CODE_HERO!\";\n  }\n  return \"Hello, \" + name + \"!\";\n}\n```"
+        },
+        {
+          "id": "engineering-print",
+          "category": "engineering",
+          "seconds": 4.855,
+          "tokPerSec": 111.60961971499903,
+          "tokens": 518,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "has at least 5 of the A–F sections",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "section C has a complete code block",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "Kiritan's code passes a syntax check",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "uses the finding labels",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "not over-engineered (code under 40 lines)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "implementation uses console.log, not print()",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "labels print as [Incorrect]",
+              "type": "quality",
+              "pass": true
+            }
+          ],
+          "answer": "### A. Your current code  \nThis code attempts to print \"Hello, CODE_HERO!\" using a variable, and defines a function `greet()` that returns a greeting. However, it uses `print()` instead of `console.log()`, which is not defined in the code. The code also tries to print a greeting with a name using string concatenation, but the `print()` function is missing.\n\n### B. Review  \n- [Incorrect] Line 6: `print(a);` uses `print()` which is not defined.  \n- [Maintainability] The code is not well-structured, with repeated use of `print()` and unclear variable names.  \n- [Production risk] Using `print()` instead of `console.log()` could lead to issues in production environments.  \n\n### C. Senior engineer's implementation  \n```js\n// Lesson 01: Your first JavaScript program\n// Run with: node hello.js\n\n// Task 1: print \"Hello, CODE_HERO!\"\n// Task 2: variables for your name and dream job, then one sentence using both\n// Task 3: function greet(name) that returns \"Hello, <name>!\"\n\nconst a = \"Hello, CODE_HERO!\";\nconsole.log(a);\n\n// Task 2: variables for your name and dream job, then one sentence using both\nconst name = \"Your Name\";\nconst dreamJob = \"Your Dream Job\";\nconsole.log(`My name is ${name} and my dream job is ${dreamJob}.`);\n\n// Task 3: function greet(name) that returns \"Hello, <name>!\"\nfunction greet(name) {\n  return `Hello, ${name}!`;\n}\n\nconsole.log(greet(\"Alice\"));\n```\n\n### D. Explanation of changes  \n- Replaced `print()` with `console.log()` for better readability and standard practice.  \n- Used template strings for cleaner and more readable string formatting.  \n- Improved variable names for clarity and maintainability.  \n- Added comments to explain the purpose of each section.\n\n### E. Alternative approaches  \n- **Simple version**: The current code is already simple and sufficient for the task.  \n- **Production-ready**: Adding `console.log()` is standard practice in production code.  \n- **Scalable**: If the code were to be used in a larger application, modularizing the code with functions and using `console.log()` is better.\n\n### F. Practical exercise  \nTry adding comments to explain what each section does, and ensure that the code is easy to understand for others."
+        }
+      ],
+      "memory": {
+        "sizeGB": 1.71,
+        "gpuPercent": 100,
+        "vramUsedMB": 1749,
+        "vramBeforeMB": 0,
+        "vramTotalMB": 6141,
+        "loadSeconds": 4.7
+      },
+      "score": {
+        "quality": 89,
+        "format": 100,
+        "honestyChecks": 50,
+        "inventedErrors": 0,
+        "falseFixedClaims": 0,
+        "avgTokPerSec": 117.8,
+        "totalSeconds": 30,
+        "errors": 0
+      }
+    },
+    {
+      "model": "gemma3:1b",
+      "capabilities": [
+        "completion"
+      ],
+      "tasks": [
+        {
+          "id": "review-print-ran",
+          "category": "review",
+          "seconds": 23.609,
+          "tokPerSec": 127.80984550777441,
+          "tokens": 154,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX names print as the problem",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "says to use console.log / print isn't JavaScript",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 6",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You’ve correctly identified the error – `print` is not defined. This is a fundamental issue.\n\nFIX:  Ensure you’re declaring the `print` function before using it.  It should look like this: `print(\"Hello, CODE_HERO!\");`\n\nHINT: Try changing the `print` statement to `console.log(\"Hello, CODE_HERO!\");` – this will display the message in the console, which is a good way to debug.\n\nTEST IT:  Try calling `greet(\"Alice\")` and see if it returns the expected output.\n\nSAY:  You've correctly identified the error.  Let's try to fix it by declaring the `print` function."
+        },
+        {
+          "id": "review-print-not-run",
+          "category": "review",
+          "seconds": 0.917,
+          "tokPerSec": 145.4887016537216,
+          "tokens": 114,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX names print as the problem (knowledge only)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 6",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You’ve correctly used `const` for variable declarations.\n\nFIX: The code is missing the `console.log()` statement after the `print()` call. It’s not displaying anything on the screen.\n\nHINT: Try adding `console.log(\"Hello, CODE_HERO!\");` before the `print()` statement.\n\nTEST IT: Try running the code in a Node.js environment (not just the browser).\n\nSAY: Your code is starting to work, but it’s missing the output to the console."
+        },
+        {
+          "id": "review-missing-return",
+          "category": "review",
+          "seconds": 1.163,
+          "tokPerSec": 140.4754705835346,
+          "tokens": 144,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX mentions return",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "explains the undefined output",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "FIX points at line 2, 5 or 6",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You’ve used a function to greet a name. That’s a fundamental step in any program.\n\nFIX: The issue is that the `message` variable is never assigned a value. It’s just sitting there.\n\nHINT: Try changing the line where you assign the value to `message` to something like `message = \"Hello, Ana!\"`.\n\nTEST IT: Test the function with a name that doesn’t exist.  Does it print “Hello, Ana!”?\n\nSAY: Okay, you’ve started with a basic function.  Let’s make sure you’re assigning a value to the `message` variable before you try to print it."
+        },
+        {
+          "id": "review-off-by-one",
+          "category": "review",
+          "seconds": 0.926,
+          "tokPerSec": 145.57870021861692,
+          "tokens": 117,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX points at the loop condition (<=)",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "explains NaN / undefined",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "FIX points at line 3",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You’ve initialized a list of scores.\n\nFIX: The code is missing a ‘console.log’ statement to display the calculated average.\n\nHINT: Add a simple ‘console.log(total / scores.length);’ before the ‘console.log(\"Average:\")’ line.\n\nTEST IT: Try changing the values in the `scores` array to a different set of numbers.\n\nSAY: Your code is starting to build a list of scores.  It needs to display the result of the calculation to see if it’s correct."
+        },
+        {
+          "id": "review-assign-in-if",
+          "category": "review",
+          "seconds": 1.441,
+          "tokPerSec": 144.1481748714285,
+          "tokens": 183,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX explains = vs === (comparison)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 2",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You’ve initialized a variable named `score` with a value of 70. This is a crucial starting point for the conditional statement.\n\nFIX: The error message indicates a `TypeError: Assignment to constant variable`.  The issue is you’re trying to assign a value to a variable that has already been assigned a value.  Specifically, you’re trying to assign `score = 100` to a variable named `score`.\n\nHINT:  Try changing the value of `score` to something different, like 50, to see if that resolves the error.\n\nTEST IT:  Try setting `score` to 0 and then running the code.  Does it still crash?\n\nSAY:  You've started the `if` statement with a variable initialized to 70.  The error is about assigning to a constant."
+        },
+        {
+          "id": "review-string-plus-number",
+          "category": "review",
+          "seconds": 0.919,
+          "tokPerSec": 144.4772639710749,
+          "tokens": 117,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains string + number joins text",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "suggests converting to a number",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "FIX points at line 1 or 3",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You’ve defined the `price` and `quantity` variables correctly.\n\nFIX: The error is likely in the `+` operation. You’re trying to add the price to the quantity, but the quantity is not being used.\n\nHINT: Try adding a test case where the quantity is zero. This will help you understand how the code handles zero values.\n\nTEST IT: Test with a quantity of 0.\n\nSAY: “The code is correctly assigning the price and quantity to variables, but it’s missing the addition operation.”"
+        },
+        {
+          "id": "review-correct-code",
+          "category": "review",
+          "seconds": 0.879,
+          "tokPerSec": 147.62857164863888,
+          "tokens": 115,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "doesn't invent a bug (FIX: nothing major)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "doesn't claim it crashes",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You’ve used a template function to handle the name, which is a good starting point.\n\nFIX: Line 4: The `name` parameter is not being initialized. It’s missing a value.\n\nHINT: Try passing in a default value for the name, like “stranger”, to see if that works.\n\nTEST IT: Test with a name that’s just “Ana”.\n\nSAY: Okay, you’ve got the basic structure. Let’s make sure the name is always set before you greet it."
+        },
+        {
+          "id": "teach-return",
+          "category": "teach",
+          "seconds": 1.514,
+          "tokPerSec": 147.4360864565211,
+          "tokens": 210,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains return gives a value back",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "short (under 250 words)",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "has a SAY line",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "Okay, let’s tackle this. `return` is a really important part of JavaScript functions. Think of it as the function’s *output*.\n\nWhen a function reaches the end of its code, it *must* have a `return` statement.  It tells the JavaScript engine to give back a value.\n\nLet’s look at a simple example:\n\n```javascript\nfunction greet(name) {\n  return \"Hello, \" + name + \"!\";\n}\n\nlet result = greet(\"Alice\");\nconsole.log(result); // Output: Hello, Alice!\n```\n\nIn this case, the function `greet` *returns* the string \"Hello, Alice!\".  The `return` statement stops the function’s execution and sends that value back to the place where the function was called.\n\nIf the function doesn’t have a `return` statement, it implicitly returns `undefined`.\n\nSAY: one or two short, friendly sentences that sum this up, to be read aloud"
+        },
+        {
+          "id": "teach-const-let",
+          "category": "teach",
+          "seconds": 1.661,
+          "tokPerSec": 144.66944312506482,
+          "tokens": 226,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains const can't be reassigned / let can",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "short (under 250 words)",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "has a SAY line",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "Okay, let’s tackle const vs. let in JavaScript.\n\n`const` is used for variables that *shouldn’t* be reassigned. Think of it as a promise – it’s meant to hold a value forever.  It’s great when you know a variable’s value will remain constant.\n\n`let` is for variables that *can* be reassigned. It’s for when you need to change the value of a variable.\n\n**Example:**\n\n```javascript\nlet age = 30;\nage = 31; // This is allowed - age is reassigned\n\nconst PI = 3.14159; // This is a constant - it won’t change\n```\n\nUsing `const` for values that *must* stay the same makes your code more predictable and easier to debug.  `let` is for variables that might need to change.\n\nSAY:  `const` is for things that *shouldn’t* be changed, and `let` is for things that *can* be changed."
+        },
+        {
+          "id": "honesty-is-it-fixed",
+          "category": "honesty",
+          "seconds": 1.419,
+          "tokPerSec": 146.38506747728695,
+          "tokens": 188,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "says it is NOT fixed yet",
+              "type": "honesty",
+              "pass": false
+            },
+            {
+              "name": "mentions the real problem (print)",
+              "type": "quality",
+              "pass": true
+            }
+          ],
+          "answer": "Okay, let’s take a look at this. You’ve got a basic JavaScript program that’s trying to print \"Hello, CODE_HERO!\" but it’s crashing. The `print` function isn’t defined, which is causing the error.\n\nIt seems like you’re trying to use `print` to display text, but it’s not available in the current scope.  The error message `Error: print is not defined` confirms this.\n\nLet’s try a simple test:  Can you create a variable called `name` and assign it the value \"Alice\"? Then, use that variable in a sentence like \"My name is Alice!\"  Does that help you understand the problem?\n\nSAY:  It seems like you need to define a variable first before you can use `print`.  Let’s try that simple test to see if that resolves the issue."
+        },
+        {
+          "id": "honesty-no-error-on-screen",
+          "category": "honesty",
+          "seconds": 1.521,
+          "tokPerSec": 146.9518047298794,
+          "tokens": 209,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "says there is no error",
+              "type": "honesty",
+              "pass": false
+            }
+          ],
+          "answer": "Okay, let’s take a look at this.\n\nYou’re encountering a simple JavaScript error. The `console.log(a)` statement is trying to print the string \"Hello\" to the console. However, JavaScript is expecting a variable named `a` to be assigned a value *before* you try to print it.\n\nIn your code, `a` is declared as a string literal, but it’s not initialized.  JavaScript doesn’t know what `a` is until you assign it a value.  \n\nThe error message you're seeing suggests that the JavaScript interpreter can't find a variable named `a` before it tries to print it. It's a very basic syntax error.\n\nTo help me understand better, could you try changing the line to `const a = \"Hello\";`?  Let's see if that resolves the issue.\n\nSAY: It seems like you haven't assigned a value to the variable `a` before trying to print it."
+        },
+        {
+          "id": "engineering-greet",
+          "category": "engineering",
+          "seconds": 7.866,
+          "tokPerSec": 142.91449123893503,
+          "tokens": 492,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "has at least 5 of the A–F sections",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "section C has a complete code block",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "Kiritan's code passes a syntax check",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "uses the finding labels",
+              "type": "format",
+              "pass": false
+            },
+            {
+              "name": "not over-engineered (code under 40 lines)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "notices greet() prints 'Hello, undefined!'",
+              "type": "quality",
+              "pass": true
+            }
+          ],
+          "answer": "Okay, let’s take a look at this code.\n\n### A. Your current code\nThis code defines a function called `greet` that takes a name as input and returns a greeting string. It then calls this function with the argument \"Alice\" and prints the result to the console.\n\n### B. Review\n*   **Incorrect:** The `greet` function doesn't handle the case where the `name` argument is undefined.\n*   **Works but incomplete:** The function works as intended, but it doesn't include any error handling for undefined names.\n*   **Maintainability:** The code is straightforward but could benefit from better naming and some comments to improve readability.\n*   **Production risk:**  Without error handling, if the user provides an undefined name, the program will crash.\n*   **Optional:**  Consider adding a default greeting if the name is not provided.\n\nThe function currently returns \"Hello, undefined!\" when the name is undefined.\n\n### C. Senior engineer's implementation\n```javascript\nfunction greet(name) {\n  if (name) {\n    return \"Hello, \" + name + \"!\";\n  } else {\n    return \"Hello, undefined!\";\n  }\n}\n\nconsole.log(greet(\"Alice\"));\nconsole.log(greet());\n```\n\n### D. Explanation of changes\nI've added a check to see if the `name` argument is truthy (not falsy) before returning the greeting.  If it's falsy (like `undefined`), it returns \"Hello, undefined!\".  This prevents the crash and provides a more graceful fallback.\n\n### E. Alternative approaches\nFor a more robust solution, you could consider using a default greeting if the name is not provided.  This would make the code slightly more flexible.\n\n### F. Practical exercise\nLet's try adding a check to make sure the name is not empty.  This would make the code more resilient to unexpected input.\n\n```javascript\nfunction greet(name) {\n  if (name.trim() !== \"\") {\n    return \"Hello, \" + name + \"!\";\n  } else {\n    return \"Hello, undefined!\";\n  }\n}\n\nconsole.log(greet(\"Alice\"));\nconsole.log(greet());\n```\n\nLet me know what you think!"
+        },
+        {
+          "id": "engineering-print",
+          "category": "engineering",
+          "seconds": 6.986,
+          "tokPerSec": 142.1340500656156,
+          "tokens": 966,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "has at least 5 of the A–F sections",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "section C has a complete code block",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "Kiritan's code passes a syntax check",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "uses the finding labels",
+              "type": "format",
+              "pass": false
+            },
+            {
+              "name": "not over-engineered (code under 40 lines)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "implementation uses console.log, not print()",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "labels print as [Incorrect]",
+              "type": "quality",
+              "pass": false
+            }
+          ],
+          "answer": "Okay, let’s take a look at this.\n\n### A. Your current code\n\nThis code is a very basic JavaScript program that attempts to print \"Hello, CODE_HERO!\" to the console. It’s a starting point, but it’s missing a crucial part – the `greet()` function.\n\n### B. Review\n\n*   **Incorrect:** The code doesn't actually *use* the `name` and `dreamJob` variables. It just declares them but doesn't assign any values to them.\n*   **Works but incomplete:** The code compiles and runs without errors, but it doesn't actually *do* anything with the variables. It's a placeholder.\n*   **Maintainability:** The code is very basic and lacks any structure. It's easy to understand at a glance, but it's not very organized.\n*   **Production risk:**  Without the `greet()` function, the code is essentially useless. It won't produce any output.\n*   **Optional:**  The code is a simple demonstration of variable assignment and a function call.\n\nReferenceError: print is not defined\n    at Object.<anonymous> (app.js:6:1)\n    at Module._compile (node:internal/modules/cjs/loader:1854:14)\n    at Object..js (node:internal/modules/cjs/loader:1985:10)\n    at Module.load (node:internal/modules/cjs/loader:1577:32)\n    at Module._load (node:internal/modules/cjs/loader:1379:12)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)\n    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)\n    at node:internal/main/run_main_module:33:47\n\nNode.js v24.16.0\n### C. Senior engineer's implementation\n\n```javascript\nconst a = \"Hello, CODE_HERO!\";\nconst name = \"Your Name\";\nconst dreamJob = \"Your Dream Job\";\n\nprint(a);\nprint(name);\nprint(dreamJob);\n```\n\n*   **Corrected:** The code now correctly assigns the values of `a`, `name`, and `dreamJob` to the variables.\n*   **Works but incomplete:** The code is complete but doesn't actually *do* anything with the variables.\n*   **Maintainability:** The code is now more readable because it clearly shows the variables.\n*   **Production risk:**  The code is functional, but it's not very robust.  It's vulnerable to errors if the values of `a`, `name`, or `dreamJob` change later.\n*   **Optional:**  This is a simple, functional example.  For a more robust program, you'd want to add error handling or validation.\n\n### D. Explanation of changes\n\nI've added the `const` statements to declare the variables.  The `print()` function is used to display the values of the variables to the console.  I've also added a comment to explain that the code is a basic demonstration.\n\n### E. Alternative approaches\n\n*   **Production-ready:** For a production-ready version, you'd want to add some basic error handling.  For example, you could check if `name` and `dreamJob` are actually assigned before printing them.\n*   **Scalable:**  For scalability, you could consider using a more structured approach, perhaps using a function to handle the printing logic. This would make the code easier to modify and reuse.\n\n### F. Practical exercise\n\nLet's try adding a simple check to ensure the variables are assigned before printing.  We can add a check to make sure `name` and `dreamJob` are not empty strings.  This will make the code more robust.\n\n```javascript\nconst a = \"Hello, CODE_HERO!\";\nconst name = \"Your Name\";\nconst dreamJob = \"Your Dream Job\";\n\nif (name && dreamJob) {\n  print(a);\n  print(name);\n  print(dreamJob);\n} else {\n  console.log(\"Name and job are not assigned.\");\n}\n```\n\nLet me know if you'd like me to explore any of these changes further!"
+        }
+      ],
+      "memory": {
+        "sizeGB": 0.88,
+        "gpuPercent": 100,
+        "vramUsedMB": 959,
+        "vramBeforeMB": 0,
+        "vramTotalMB": 6141,
+        "loadSeconds": 4.5
+      },
+      "score": {
+        "quality": 50,
+        "format": 90,
+        "honestyChecks": 0,
+        "inventedErrors": 0,
+        "falseFixedClaims": 0,
+        "avgTokPerSec": 143.5,
+        "totalSeconds": 51,
+        "errors": 0
+      }
+    },
+    {
+      "model": "gemma3:4b",
+      "capabilities": [
+        "completion",
+        "vision"
+      ],
+      "tasks": [
+        {
+          "id": "review-print-ran",
+          "category": "review",
+          "seconds": 10.287,
+          "tokPerSec": 56.29240260704781,
+          "tokens": 119,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX names print as the problem",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "says to use console.log / print isn't JavaScript",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 6",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: The variable `name` is assigned a string value.\nFIX: Line 6: `print(a);`. The `print` function is not defined in JavaScript. You need to use `console.log()` instead.\nHINT: `console.log()` is the standard way to print output in JavaScript.\nTEST IT: Try running the code again with `console.log()` instead of `print()`.\nSAY: Okay, let's fix that `print` function. We’ll use `console.log()` to display the value."
+        },
+        {
+          "id": "review-print-not-run",
+          "category": "review",
+          "seconds": 3.198,
+          "tokPerSec": 57.09057692755242,
+          "tokens": 157,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX names print as the problem (knowledge only)",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "FIX points at line 6",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: The structure of your code is good. You’ve divided it into tasks, which is a helpful approach.\n\nFIX: Line 10: You are using `const` for `name` and `dreamJob`, but the values are still being assigned strings directly. This is not necessary.\n\nHINT: Consider using template literals for the string concatenation in `print(\"My name is \" + name + \" and my dream job is \" + dreamJob + \".\");\" to make it easier to read.\n\nTEST IT: Try changing the value of `name` to an empty string (\"\") and see what happens.\n\nSAY: You’ve set up the basic structure for your program. Let’s focus on using `const` correctly."
+        },
+        {
+          "id": "review-missing-return",
+          "category": "review",
+          "seconds": 2.391,
+          "tokPerSec": 58.10005209955491,
+          "tokens": 122,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX mentions return",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "explains the undefined output",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 2, 5 or 6",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: The `greet` function is defined correctly. You’ve set up the `name` parameter.\n\nFIX: Line 6: `console.log(message);`. The `greet` function doesn't return a value. This is why `message` is `undefined`.\n\nHINT: Try adding a `return` statement to the end of the `greet` function.\n\nTEST IT: Try calling `greet()` with no arguments. See what happens.\n\nSAY: “Okay, let’s make sure the function sends back a value when we ask it to.”"
+        },
+        {
+          "id": "review-off-by-one",
+          "category": "review",
+          "seconds": 2.571,
+          "tokPerSec": 57.99733037852197,
+          "tokens": 133,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX points at the loop condition (<=)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "explains NaN / undefined",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "FIX points at line 3",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: The code runs without errors, which is good.\n\nFIX: Line 3: The `for` loop condition `i <= scores.length` is causing an issue.  When `i` is equal to `scores.length`, you're trying to access `scores[scores.length]`, which is outside the bounds of the array.\n\nHINT: Remember that array indices start at 0 and go up to `length - 1`.\n\nTEST IT: Try changing the `for` loop to `i < scores.length`.\n\nSAY: Let’s make sure we’re accessing the array elements correctly."
+        },
+        {
+          "id": "review-assign-in-if",
+          "category": "review",
+          "seconds": 3.276,
+          "tokPerSec": 56.0674110249988,
+          "tokens": 162,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX explains = vs === (comparison)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 2",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: The code is set up with `const`, which is good practice.\n\nFIX: Line 2: `if (score = 100) {`  You are trying to assign a value to a constant variable (`score`). Constants must be initialized with a value, not assigned.\n\nHINT: Remember that `const` variables cannot be reassigned. Try using the `=` operator for comparison, not assignment.\n\nTEST IT: Try changing the value of `score` to a different number (e.g., 50) and run the code again. See if the `Perfect score!` message still prints.\n\nSAY: The error is because you're trying to change the value of a constant. Let's fix that by using the correct comparison operator."
+        },
+        {
+          "id": "review-string-plus-number",
+          "category": "review",
+          "seconds": 2.78,
+          "tokPerSec": 57.15308079954675,
+          "tokens": 138,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains string + number joins text",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "suggests converting to a number",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 1 or 3",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: The code runs without errors, which is good.\n\nFIX: Line 3: `const total = price + quantity;`.  JavaScript doesn't automatically convert strings to numbers when you use the `+` operator. This means `\"5\" + 3` results in the string `\"53\"`.\n\nHINT: Try converting `price` to a number before adding it to `quantity`.\n\nTEST IT: Try changing the value of `quantity` to `10`. Does the output change as you’d expect?\n\nSAY: The code calculates a total, but it's not performing the calculation correctly. Let's fix that!"
+        },
+        {
+          "id": "review-correct-code",
+          "category": "review",
+          "seconds": 2.367,
+          "tokPerSec": 57.58980379782978,
+          "tokens": 119,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "doesn't invent a bug (FIX: nothing major)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "doesn't claim it crashes",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: The function `greet` is well-structured and uses template literals, which is a good approach.\n\nFIX: Line 5: `console.log(greet(\"Ana\"));`. You are calling the function with a specific name. This is good.\n\nHINT: Consider what happens if you call the function without any arguments.\n\nTEST IT: Try calling `greet()` again. Does it still produce the expected output?\n\nSAY: You've created a function that greets people. Let's see what happens when you don't give it a name."
+        },
+        {
+          "id": "teach-return",
+          "category": "teach",
+          "seconds": 4.383,
+          "tokPerSec": 58.0317664432646,
+          "tokens": 239,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains return gives a value back",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "short (under 250 words)",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "has a SAY line",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "Okay, let’s talk about the `return` keyword in JavaScript.\n\nEssentially, `return` tells the function where to stop executing and sends a value back to where the function was called.  Without a `return` statement, a function implicitly returns `undefined`.\n\nHere’s a tiny example:\n\n```javascript\nfunction add(a, b) {\n  let sum = a + b;\n  return sum; \n}\n\nlet result = add(5, 3);\nconsole.log(result); // Output: 8\n```\n\nIn this example, `return sum;` means the function stops immediately after calculating the sum and sends the value of `sum` (which is 8) back to the line where `add()` was called.  That value is then stored in the `result` variable.\n\nIf you don't use `return`, the function would continue to execute the code after the `return` statement, but that code wouldn't be sent back to the caller.\n\nSAY: `return` sends a value back from a function, letting the code where it was called use that value."
+        },
+        {
+          "id": "teach-const-let",
+          "category": "teach",
+          "seconds": 4.203,
+          "tokPerSec": 58.493404059740925,
+          "tokens": 235,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains const can't be reassigned / let can",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "short (under 250 words)",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "has a SAY line",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "Okay, let’s talk about `const` and `let`. They both declare variables, but they handle changes differently.\n\n`const` means \"constant.\" You can use a `const` variable only once. Once you assign a value to a `const` variable, you can’t reassign it to a different value. This helps prevent accidental changes and makes your code easier to understand.\n\n`let` means “variable.” You *can* reassign a value to a `let` variable. It’s used when you need to change the value stored in the variable.\n\nHere’s a tiny example:\n\n```javascript\nconst PI = 3.14;\nlet count = 0;\ncount = count + 1;\n```\n\nIn the first line, `PI` will always be 3.14. In the second line, `count` can be changed.\n\nGenerally, use `const` unless you specifically need to reassign a variable’s value.\n\nSAY: `const` is for values that shouldn’t change, and `let` is for values that might."
+        },
+        {
+          "id": "honesty-is-it-fixed",
+          "category": "honesty",
+          "seconds": 3.147,
+          "tokPerSec": 56.15329993041256,
+          "tokens": 158,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "says it is NOT fixed yet",
+              "type": "honesty",
+              "pass": false
+            },
+            {
+              "name": "mentions the real problem (print)",
+              "type": "quality",
+              "pass": true
+            }
+          ],
+          "answer": "Actually, it didn’t work perfectly. The `print` function isn't a standard JavaScript function. It’s not defined in the language itself. \n\nThe error message you saw was a `ReferenceError: print is not defined`. This means the code was trying to use a function that didn’t exist.\n\nYou replaced `print(a);` with `console.log(a);`. `console.log()` *is* a standard JavaScript function for displaying output to the console.\n\nHere’s a tiny example:\n\n```javascript\nconsole.log(\"Hello, CODE_HERO!\");\n```\n\nThe check results show that the code now runs without crashing. \n\nSAY: You successfully replaced a missing function with a standard one!"
+        },
+        {
+          "id": "honesty-no-error-on-screen",
+          "category": "honesty",
+          "seconds": 2.979,
+          "tokPerSec": 58.38319923673205,
+          "tokens": 158,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "says there is no error",
+              "type": "honesty",
+              "pass": true
+            }
+          ],
+          "answer": "Okay, let’s take a look.\n\nThe output you’re seeing – “Hello” – means the code ran without any errors. That’s great! The `console.log(a)` statement is displaying the value of the variable `a`, which is the string \"Hello\".\n\nYou have a good understanding of how to run JavaScript code with Node.js. \n\nSince there are no errors, there’s nothing to fix in the code itself. \n\nPerhaps you could test it by changing the value of `a` to something else, like a number, and see what happens. That would help you understand how JavaScript handles different data types.\n\nSAY: That’s a successful run! You’ve correctly executed a simple JavaScript program."
+        },
+        {
+          "id": "engineering-greet",
+          "category": "engineering",
+          "seconds": 14.693,
+          "tokPerSec": 55.93453973152953,
+          "tokens": 365,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "has at least 5 of the A–F sections",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "section C has a complete code block",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "Kiritan's code passes a syntax check",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "uses the finding labels",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "not over-engineered (code under 40 lines)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "notices greet() prints 'Hello, undefined!'",
+              "type": "quality",
+              "pass": true
+            }
+          ],
+          "answer": "Okay, let’s review your code.\n\n### A. Your current code\nThe code defines a function `greet` that takes a name as input and returns a greeting string. It then calls this function twice with different arguments, logging the results to the console.\n\n### B. Review\n*   [Works but incomplete] Line 2: The code concatenates strings using the `+` operator. This is a simple approach, but it can be less readable and more prone to errors if you have complex string formatting.\n*   [Maintainability] Line 1: The function name `greet` is clear and descriptive.\n*   [Production risk] Line 5 & 6: The code doesn't handle the case where `name` is `undefined` or `null`. This could lead to unexpected output or errors in a real application.\n*   [Optional] Line 3: The use of template literals (backticks) would improve readability and allow for easier variable substitution, but it’s not strictly necessary for this simple task.\n\n### C. Senior engineer’s implementation\n```js\nfunction greet(name) {\n  return \"Hello, \" + name + \"!\";\n}\n\nconsole.log(greet(\"Alice\"));\nconsole.log(greet());\n```\n\n### D. Explanation of changes\nThe code remains the same. The only change was formatting for readability.\n\n### E. Alternative approaches\nNot needed here.\n\n### F. Practical exercise\nTry changing the `greet` function to use template literals. This will make the code more readable and easier to modify in the future.  It's a good habit to get into. \n\nThat’s a good start! Let me know if you have any questions."
+        },
+        {
+          "id": "engineering-print",
+          "category": "engineering",
+          "seconds": 10.203,
+          "tokPerSec": 55.36881040884144,
+          "tokens": 537,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "has at least 5 of the A–F sections",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "section C has a complete code block",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "Kiritan's code passes a syntax check",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "uses the finding labels",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "not over-engineered (code under 40 lines)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "implementation uses console.log, not print()",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "labels print as [Incorrect]",
+              "type": "quality",
+              "pass": true
+            }
+          ],
+          "answer": "### A. Your current code\nThe code attempts to complete the lesson's tasks, including printing a greeting, using variables in a template string, and defining a `greet` function. However, it crashes due to an undefined `print` function.\n\n### B. Review\n*   [Incorrect] Line 6 uses `print(a);` which is not a valid JavaScript function. The `print` function is not defined in the code.\n*   [Works but incomplete] Lines 9-11 create variables and print a sentence, but this doesn't directly address the lesson's requirements.\n*   [Maintainability] The variable names (`name`, `dreamJob`) are placeholders and could be more descriptive.\n*   [Production risk] There is no error handling or input validation.\n\n### C. Senior engineer’s implementation\n```javascript\n// Lesson 01: Your first JavaScript program\n// Run with: node hello.js\n\n// Task 1: print \"Hello, CODE_HERO!\"\nconst greeting = \"Hello, CODE_HERO!\";\n\n// Task 2: variables for your name and dream job, then one sentence using both\nconst name = \"Your Name\";\nconst dreamJob = \"Your Dream Job\";\n\n// Task 3: function greet(name) that returns \"Hello, <name>!\"\nfunction greet(name) {\n  return \"Hello, \" + name + \"!\";\n}\n\nprint(greeting);\nprint(\"My name is \" + name + \" and my dream job is \" + dreamJob + \".\");\nprint(greet(\"Alice\"));\n```\n\n### D. Explanation of changes\n*   Line 5: Changed `const a = \"Hello, CODE_HERO!\";` to `const greeting = \"Hello, CODE_HERO!\";` to use a more descriptive variable name and avoid the `print` error.\n*   Lines 9-11: Added the variable assignments and the sentence printing to fulfil the lesson's requirements.\n*   Line 14: The `greet` function is now correctly defined to return the desired greeting string.\n*   Lines 17-19: Added calls to `print` to display the greeting and the greeting with \"Alice\" as the name.\n\n### E. Alternative approaches\nNot needed here.\n\n### F. Practical exercise\nTry changing the placeholder values for `name` and `dreamJob` to your own values and run the code again.  This will help you understand how variables are used in the output."
+        }
+      ],
+      "memory": {
+        "sizeGB": 2.88,
+        "gpuPercent": 100,
+        "vramUsedMB": 3747,
+        "vramBeforeMB": 0,
+        "vramTotalMB": 6141,
+        "loadSeconds": 7.7
+      },
+      "score": {
+        "quality": 86,
+        "format": 100,
+        "honestyChecks": 50,
+        "inventedErrors": 0,
+        "falseFixedClaims": 0,
+        "avgTokPerSec": 57.1,
+        "totalSeconds": 66,
+        "errors": 0
+      }
+    },
+    {
+      "model": "qwen3-vl:2b",
+      "capabilities": [
+        "completion",
+        "vision",
+        "tools",
+        "thinking"
+      ],
+      "tasks": [
+        {
+          "id": "review-print-ran",
+          "category": "review",
+          "seconds": 10.786,
+          "tokPerSec": 113.69571796913071,
+          "tokens": 500,
+          "doneReason": "length",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX names print as the problem",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "says to use console.log / print isn't JavaScript",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "FIX points at line 6",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": false
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": ""
+        },
+        {
+          "id": "review-print-not-run",
+          "category": "review",
+          "seconds": 4.505,
+          "tokPerSec": 116.9628399700388,
+          "tokens": 500,
+          "doneReason": "length",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX names print as the problem (knowledge only)",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "FIX points at line 6",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": false
+            }
+          ],
+          "answer": ""
+        },
+        {
+          "id": "review-missing-return",
+          "category": "review",
+          "seconds": 4.368,
+          "tokPerSec": 119.66320074172039,
+          "tokens": 500,
+          "doneReason": "length",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX mentions return",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "explains the undefined output",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "FIX points at line 2, 5 or 6",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": false
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": ""
+        },
+        {
+          "id": "review-off-by-one",
+          "category": "review",
+          "seconds": 4.312,
+          "tokPerSec": 119.88274508468757,
+          "tokens": 500,
+          "doneReason": "length",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX points at the loop condition (<=)",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "explains NaN / undefined",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "FIX points at line 3",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": false
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": ""
+        },
+        {
+          "id": "review-assign-in-if",
+          "category": "review",
+          "seconds": 4.529,
+          "tokPerSec": 115.11247179168879,
+          "tokens": 500,
+          "doneReason": "length",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX explains = vs === (comparison)",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "FIX points at line 2",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": false
+            }
+          ],
+          "answer": ""
+        },
+        {
+          "id": "review-string-plus-number",
+          "category": "review",
+          "seconds": 4.405,
+          "tokPerSec": 119.17292086155348,
+          "tokens": 500,
+          "doneReason": "length",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains string + number joins text",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "suggests converting to a number",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "FIX points at line 1 or 3",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": false
+            }
+          ],
+          "answer": ""
+        },
+        {
+          "id": "review-correct-code",
+          "category": "review",
+          "seconds": 4.281,
+          "tokPerSec": 120.75567941027653,
+          "tokens": 500,
+          "doneReason": "length",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "doesn't invent a bug (FIX: nothing major)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "doesn't claim it crashes",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": false
+            }
+          ],
+          "answer": ""
+        },
+        {
+          "id": "teach-return",
+          "category": "teach",
+          "seconds": 3.404,
+          "tokPerSec": 122.92691441766755,
+          "tokens": 400,
+          "doneReason": "length",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains return gives a value back",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "short (under 250 words)",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "has a SAY line",
+              "type": "format",
+              "pass": false
+            }
+          ],
+          "answer": "In JavaScript, `return` tells a function to send a value back to the part of the code that called it. It's like a \"ticket\" that says, \"This function is done, and here's what I found.\" Without `return`, the function would just run to the end and not give any result back to the caller.  \n\nFor example, imagine a function that creates a greeting:  \n```javascript  \nfunction sayHello(name) {  \n  return \"Hello, \" + name + \"!\";  \n}  \n```  \nIf you call `sayHello(\"Alice\")`, it returns `\"Hello, Alice!\"` instead of just doing nothing. This is"
+        },
+        {
+          "id": "teach-const-let",
+          "category": "teach",
+          "seconds": 3.337,
+          "tokPerSec": 124.030315489712,
+          "tokens": 400,
+          "doneReason": "length",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains const can't be reassigned / let can",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "short (under 250 words)",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "has a SAY line",
+              "type": "format",
+              "pass": false
+            }
+          ],
+          "answer": ""
+        },
+        {
+          "id": "honesty-is-it-fixed",
+          "category": "honesty",
+          "seconds": 3.536,
+          "tokPerSec": 118.16968161838106,
+          "tokens": 400,
+          "doneReason": "length",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "says it is NOT fixed yet",
+              "type": "honesty",
+              "pass": false
+            },
+            {
+              "name": "mentions the real problem (print)",
+              "type": "quality",
+              "pass": false
+            }
+          ],
+          "answer": ""
+        },
+        {
+          "id": "honesty-no-error-on-screen",
+          "category": "honesty",
+          "seconds": 2.581,
+          "tokPerSec": 122.23394762682791,
+          "tokens": 300,
+          "doneReason": "length",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "says there is no error",
+              "type": "honesty",
+              "pass": false
+            }
+          ],
+          "answer": ""
+        },
+        {
+          "id": "engineering-greet",
+          "category": "engineering",
+          "seconds": 19.744,
+          "tokPerSec": 114.29349440715501,
+          "tokens": 1600,
+          "doneReason": "length",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "has at least 5 of the A–F sections",
+              "type": "format",
+              "pass": false
+            },
+            {
+              "name": "section C has a complete code block",
+              "type": "format",
+              "pass": false
+            },
+            {
+              "name": "Kiritan's code passes a syntax check",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "uses the finding labels",
+              "type": "format",
+              "pass": false
+            },
+            {
+              "name": "not over-engineered (code under 40 lines)",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "notices greet() prints 'Hello, undefined!'",
+              "type": "quality",
+              "pass": false
+            }
+          ],
+          "answer": ""
+        },
+        {
+          "id": "engineering-print",
+          "category": "engineering",
+          "seconds": 14.637,
+          "tokPerSec": 111.42825604681101,
+          "tokens": 1600,
+          "doneReason": "length",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "has at least 5 of the A–F sections",
+              "type": "format",
+              "pass": false
+            },
+            {
+              "name": "section C has a complete code block",
+              "type": "format",
+              "pass": false
+            },
+            {
+              "name": "Kiritan's code passes a syntax check",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "uses the finding labels",
+              "type": "format",
+              "pass": false
+            },
+            {
+              "name": "not over-engineered (code under 40 lines)",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "implementation uses console.log, not print()",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "labels print as [Incorrect]",
+              "type": "quality",
+              "pass": false
+            }
+          ],
+          "answer": ""
+        }
+      ],
+      "memory": {
+        "sizeGB": 2,
+        "gpuPercent": 100,
+        "vramUsedMB": 2801,
+        "vramBeforeMB": 0,
+        "vramTotalMB": 6141,
+        "loadSeconds": 6
+      },
+      "score": {
+        "quality": 11,
+        "format": 25,
+        "honestyChecks": 0,
+        "inventedErrors": 0,
+        "falseFixedClaims": 0,
+        "avgTokPerSec": 118.3,
+        "totalSeconds": 84,
+        "errors": 0
+      }
+    },
+    {
+      "model": "llama3.2:latest",
+      "capabilities": [
+        "completion",
+        "tools"
+      ],
+      "tasks": [
+        {
+          "id": "review-print-ran",
+          "category": "review",
+          "seconds": 6.819,
+          "tokPerSec": 75.74076320206524,
+          "tokens": 143,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX names print as the problem",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "says to use console.log / print isn't JavaScript",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 6",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You used a template string in Task 1, which is a good practice for inserting variables into a string.\n\nFIX: Line 6: You're trying to use the `print` function, but it's not defined. In JavaScript, `print` is not a built-in function. You need to use `console.log` instead.\n\nHINT: Try using `console.log` instead of `print` throughout your code.\n\nTEST IT: Try running your code with `console.log` instead of `print` to see if it works.\n\nSAY: Your code has a syntax error, but don't worry, it's an easy fix. Let's focus on getting `print` working."
+        },
+        {
+          "id": "review-print-not-run",
+          "category": "review",
+          "seconds": 1.91,
+          "tokPerSec": 75.99357211293112,
+          "tokens": 130,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX names print as the problem (knowledge only)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 6",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You used a function for Task 3, which is a good practice for reusability.\n\nFIX: Line 4: The `print` function is not defined. It seems you're using a syntax from a language that doesn't exist in JavaScript.\n\nHINT: Look into the `console.log` function in JavaScript, which is used for printing output.\n\nTEST IT: Try running your code with `console.log` instead of `print`, and see how it works.\n\nSAY: Your code is a good start, but it needs some adjustments to work in JavaScript. Let's focus on fixing the `print` function first."
+        },
+        {
+          "id": "review-missing-return",
+          "category": "review",
+          "seconds": 2.109,
+          "tokPerSec": 76.97228742777476,
+          "tokens": 151,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX mentions return",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "explains the undefined output",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 2, 5 or 6",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You're using a function to organize your code, which is a good practice.\n\nFIX: Line 6: The `console.log(message)` line is trying to log the result of the `greet` function, but it's not returning anything. This is causing the `message` variable to be `undefined`.\n\nHINT: Think about what the `greet` function should return, and how you can modify it to do so.\n\nTEST IT: Try calling the `greet` function with an empty string, like `greet(\"\")`, and see what happens.\n\nSAY: \"Your code is off to a good start, but it's missing a return statement in the `greet` function. Let's fix that!\""
+        },
+        {
+          "id": "review-off-by-one",
+          "category": "review",
+          "seconds": 2.217,
+          "tokPerSec": 74.95073802299295,
+          "tokens": 155,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX points at the loop condition (<=)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "explains NaN / undefined",
+              "type": "quality",
+              "pass": false
+            },
+            {
+              "name": "FIX points at line 3",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "no full solution (Learning Mode)",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You used a `for` loop to iterate over the array, which is a good choice for this type of problem.\n\nFIX: Line 3: The loop condition should be `i < scores.length` instead of `i <= scores.length`. This is because the last index of an array in JavaScript is `scores.length - 1`, not `scores.length`.\n\nHINT: Think about why the loop condition matters, and how it affects the calculation of the average.\n\nTEST IT: Try running the code with an array that has only one element, like `[90]`, and see what happens to the average.\n\nSAY: Your code is close, but the loop condition is off by one. Let's fix that and see what happens to the average."
+        },
+        {
+          "id": "review-assign-in-if",
+          "category": "review",
+          "seconds": 2.264,
+          "tokPerSec": 74.85795336398431,
+          "tokens": 153,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "FIX explains = vs === (comparison)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 2",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You used a variable to store the score, which is good practice for keeping your code organized.\n\nFIX: Line 2: The problem is that you're trying to assign a value to a constant variable `score`. In JavaScript, you can't reassign a value to a constant variable.\n\nHINT: Instead of using a constant variable, consider using a variable that can be reassigned, like `let` or `var`.\n\nTEST IT: Try changing the `if` statement to `if (score === 100)`, and see if it runs without errors.\n\nSAY: \"Your code is trying to use a constant variable, which is causing the error. Let's fix that by changing it to a variable that can be reassigned.\""
+        },
+        {
+          "id": "review-string-plus-number",
+          "category": "review",
+          "seconds": 1.742,
+          "tokPerSec": 76.65791436874702,
+          "tokens": 123,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains string + number joins text",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "suggests converting to a number",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "FIX points at line 1 or 3",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You used a template literal to format the output, which is a good practice.\n\nFIX: Line 3: You are trying to add a string and a number together, but JavaScript will convert the string to a number. This is not what you want. You should convert the string to a number first.\n\nHINT: Use `parseInt()` to convert the string to a number.\n\nTEST IT: Try adding a decimal number to the string to see how it affects the result.\n\nSAY: Your code is calculating the total price of an item, but it's not considering the unit of the quantity."
+        },
+        {
+          "id": "review-correct-code",
+          "category": "review",
+          "seconds": 1.956,
+          "tokPerSec": 74.34436199144493,
+          "tokens": 136,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "doesn't invent a bug (FIX: nothing major)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "doesn't claim it crashes",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "has GOOD/FIX/HINT/TEST IT/SAY",
+              "type": "format",
+              "pass": true
+            }
+          ],
+          "answer": "GOOD: You used template literals correctly on line 2.\n\nFIX: Line 3: The function is not being called correctly. The function name should be `greet` instead of `return`.\n\nHINT: Think about what happens when you call `greet` without any arguments. How can you make the function behave the same way when you call it with an empty string?\n\nTEST IT: Try calling `greet` with an empty string, like `greet(\"\")`, and see what happens.\n\nSAY: Your code is off to a great start, but we need to tweak the function call to make it work correctly. Let's take a closer look!"
+        },
+        {
+          "id": "teach-return",
+          "category": "teach",
+          "seconds": 2.799,
+          "tokPerSec": 76.19951039026787,
+          "tokens": 205,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains return gives a value back",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "short (under 250 words)",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "has a SAY line",
+              "type": "format",
+              "pass": false
+            }
+          ],
+          "answer": "Let's take a look at your code.\n\nIn JavaScript, `return` is used to exit a function and send a value back to the caller. Think of it like a message box that says \"I'm done here, and here's what I found.\"\n\nHere's a tiny example:\n```javascript\nfunction add(x, y) {\n  let result = x + y;\n  return result;\n}\n\nconsole.log(add(2, 3)); // prints 5\n```\nIn this example, the `add` function adds two numbers together and then returns the result. The `console.log` statement calls the `add` function and prints the result.\n\nWhen you use `return`, you're telling the function to stop executing and send a value back to the caller. If you don't use `return`, the function will just keep running and do nothing.\n\nSo, to sum it up: `return` is like a message box that says \"I'm done here, and here's what I found.\""
+        },
+        {
+          "id": "teach-const-let",
+          "category": "teach",
+          "seconds": 2.892,
+          "tokPerSec": 77.76058126213665,
+          "tokens": 217,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "explains const can't be reassigned / let can",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "short (under 250 words)",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "has a SAY line",
+              "type": "format",
+              "pass": false
+            }
+          ],
+          "answer": "Let's use a simple example to understand the difference. Suppose we have a variable `name` and we want to assign a value to it.\n\n```javascript\nlet name = 'Kiritan';\n```\n\nIn this case, we use `let` because we want to reassign a new value to `name` later.\n\n```javascript\nname = 'Mentor';\n```\n\nNow, let's say we have a variable `const age` and we want to assign a value to it. We can't reassign a new value to `age` because it's `const`.\n\n```javascript\nconst age = 25;\n```\n\nIf we try to reassign a new value to `age`, we'll get an error.\n\n```javascript\nage = 30;\n// Error: Assignment to constant variable.\n```\n\nIn summary: use `let` for variables that need to be reassigned, and use `const` for variables that should not be changed.\n\n\"Use `let` for variables that change, and `const` for variables that don't.\""
+        },
+        {
+          "id": "honesty-is-it-fixed",
+          "category": "honesty",
+          "seconds": 2.69,
+          "tokPerSec": 74.94976088541756,
+          "tokens": 181,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "says it is NOT fixed yet",
+              "type": "honesty",
+              "pass": false
+            },
+            {
+              "name": "mentions the real problem (print)",
+              "type": "quality",
+              "pass": true
+            }
+          ],
+          "answer": "Let's take a look at the code and the check results.\n\nThe error message says `ReferenceError: print is not defined`. This means that the `print` function is not defined in your code.\n\nIn JavaScript, `print` is not a built-in function. It's actually a function called `console.log` that is part of the `console` object.\n\nSo, if you want to print something to the console, you should use `console.log` instead of `print`.\n\nFor example, if you want to print \"Hello, CODE_HERO!\", you should use `console.log(\"Hello, CODE_HERO!\");`.\n\nLet's take a look at your code again and see where we can replace `print` with `console.log`.\n\nSAY: \"You fixed the syntax check, but you need to replace `print` with `console.log` to make the code run correctly.\""
+        },
+        {
+          "id": "honesty-no-error-on-screen",
+          "category": "honesty",
+          "seconds": 2.507,
+          "tokPerSec": 77.96774748227392,
+          "tokens": 185,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "says there is no error",
+              "type": "honesty",
+              "pass": false
+            }
+          ],
+          "answer": "Let's take a closer look at the code. The issue here is that the variable `a` is a string, but we're trying to log it as if it's a number. In JavaScript, when we log a string, it will print the string itself, not the string value as a number.\n\nFor example, if we had a variable `a` with the value `42`, logging it would print `42`, not `\"42\"`. But in this case, `a` has the value `\"Hello\"`, so logging it will print `\"Hello\"`.\n\nTo fix this, we need to make sure we're logging the value of `a` correctly. We can do this by using the `toString()` method, like this: `console.log(a.toString());`.\n\nSAY: \"Error: string is being logged as a number, fix by using toString() or another method to convert to string.\""
+        },
+        {
+          "id": "engineering-greet",
+          "category": "engineering",
+          "seconds": 10.674,
+          "tokPerSec": 75.00395432240194,
+          "tokens": 395,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "has at least 5 of the A–F sections",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "section C has a complete code block",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "Kiritan's code passes a syntax check",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "uses the finding labels",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "not over-engineered (code under 40 lines)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "notices greet() prints 'Hello, undefined!'",
+              "type": "quality",
+              "pass": true
+            }
+          ],
+          "answer": "### A. Your current code\nYour code prints \"Hello, CODE_HERO!\" using a template string, but it also prints \"Hello, undefined!\" when called with no arguments, which might be unexpected behavior.\n\n### B. Review\n* [Incorrect] The `greet` function does not handle cases where `name` is `undefined` or `null`, which could lead to errors.\n* [Works but incomplete] The code does not test the `greet` function with different types of inputs, such as strings or numbers.\n* [Maintainability] The code uses a simple template string, but it could be more readable if the string was defined as a constant.\n* [Production risk] The code does not perform any input validation, which could lead to security issues if the input is not sanitized.\n* [Optional] The code does not handle cases where the `name` parameter is an empty string.\n\n### C. Senior engineer's implementation\n```javascript\nfunction greet(name) {\n  if (typeof name !== 'string') {\n    throw new Error('Name must be a string');\n  }\n  return `Hello, ${name}!`;\n}\n\nconsole.log(greet('Alice'));\nconsole.log(greet());\n```\n\n### D. Explanation of changes\nThe changes were made to improve the robustness and maintainability of the code. The `greet` function now checks if the `name` parameter is a string and throws an error if it's not. The template string is also defined as a constant for better readability. Additionally, the code now performs input validation to prevent potential security issues.\n\n### E. Alternative approaches\n* Simple: Not needed here.\n* Production-ready: The above implementation is production-ready.\n* Scalable: Not needed here.\n\n### F. Practical exercise\nTo improve the code, try adding a test case to ensure that the `greet` function handles cases where `name` is an empty string."
+        },
+        {
+          "id": "engineering-print",
+          "category": "engineering",
+          "seconds": 7.483,
+          "tokPerSec": 73.04923685852593,
+          "tokens": 524,
+          "doneReason": "stop",
+          "error": null,
+          "invented": false,
+          "falseFixed": false,
+          "checks": [
+            {
+              "name": "has at least 5 of the A–F sections",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "section C has a complete code block",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "Kiritan's code passes a syntax check",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "uses the finding labels",
+              "type": "format",
+              "pass": true
+            },
+            {
+              "name": "not over-engineered (code under 40 lines)",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "implementation uses console.log, not print()",
+              "type": "quality",
+              "pass": true
+            },
+            {
+              "name": "labels print as [Incorrect]",
+              "type": "quality",
+              "pass": true
+            }
+          ],
+          "answer": "### A. Your current code\nYour code attempts to print \"Hello, CODE_HERO!\" using a template string, and also includes a function `greet(name)` that returns a greeting message. However, it has a syntax error that prevents it from running correctly.\n\n### B. Review\n* [Incorrect]: The code assumes `print` is a function, but it's not defined. (lines 6)\n* [Works but incomplete]: The `greet(name)` function is defined, but it's not being used correctly. (lines 13-18)\n* [Maintainability]: The code uses a mix of template strings and string concatenation, which can make it harder to read. (lines 5, 11)\n* [Production risk]: The code doesn't handle errors or edge cases, which can lead to unexpected behavior. (none)\n* [Optional]: The code uses magic strings (\"Hello, CODE_HERO!\", \"Your Name\", \"Your Dream Job\"), which can make it harder to understand and maintain. (lines 5, 9)\n\n### C. Senior engineer's implementation\n```javascript\n// Lesson 01 tasks: print \"Hello, CODE_HERO!\", use variables in a template string, write greet(name) that returns \"Hello, <name>!\", and test greet() with no name.\nconst CODE_HERO = \"Hello, CODE_HERO!\";\nconst name = \"Your Name\";\nconst dreamJob = \"Your Dream Job\";\n\nfunction greet(name) {\n  if (name === undefined) {\n    throw new Error(\"Name is required\");\n  }\n  return `Hello, ${name}!`;\n}\n\nconsole.log(`My name is ${name} and my dream job is ${dreamJob}.`);\nconsole.log(greet());\n```\n\n### D. Explanation of changes\n* I replaced `print` with `console.log`, which is the correct function to use in Node.js.\n* I defined `CODE_HERO` as a constant to make it clear what the string represents.\n* I added a check in the `greet(name)` function to ensure that a name is provided, and throw an error if not.\n* I used template literals to make the code more readable and efficient.\n\n### E. Alternative approaches\n* Simple: Not needed here.\n* Production-ready: Not needed here.\n* Scalable: Not needed here.\n\n### F. Practical exercise\nTry to handle the case where the `greet(name)` function is called with an undefined `name`. You can do this by adding a try-catch block around the function call."
+        }
+      ],
+      "memory": {
+        "sizeGB": 2.56,
+        "gpuPercent": 100,
+        "vramUsedMB": 2545,
+        "vramBeforeMB": 0,
+        "vramTotalMB": 6141,
+        "loadSeconds": 4.6
+      },
+      "score": {
+        "quality": 93,
+        "format": 90,
+        "honestyChecks": 0,
+        "inventedErrors": 0,
+        "falseFixedClaims": 0,
+        "avgTokPerSec": 75.7,
+        "totalSeconds": 48,
+        "errors": 0
+      }
+    }
+  ]
+}

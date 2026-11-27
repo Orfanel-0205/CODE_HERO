@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self'; script-src 'self'">
+  <title>CODE HERO Mentor</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <section id="panel" class="panel">
+      <header class="titlebar">
+        <div class="title">
+          <span class="logo">⚔</span> CODE HERO
+          <span id="char-name" class="char-name">Kiritan</span>
+          <span id="vscode-badge" class="vscode-badge" title="VS Code isn't connected. Install the Kiritan extension (kiritan-vscode).">VS Code</span>
+        </div>
+        <div class="window-buttons">
+          <button id="btn-collapse" title="Hide the panel (click the character to bring it back)">–</button>
+          <button id="btn-close" title="Quit the mentor">×</button>
+        </div>
+      </header>
+
+      <nav class="tabs">
+        <button data-tab="review" class="active">Mentor</button>
+        <button data-tab="code">Code <span id="code-dot" class="dot hidden"></span></button>
+        <button data-tab="today">Today</button>
+      </nav>
+
+      <nav id="mode-bar" class="modes" title="How Kiritan works with you">
+        <button data-mode="review" class="active" title="Reviews your code when you save">📝 Review</button>
+        <button data-mode="teach" title="Learn one concept in 8 small steps">🎓 Teach</button>
+        <button data-mode="pair" title="Build something step by step together">🤝 Pair</button>
+        <button data-mode="debug" title="Fix a real error together">🐞 Debug</button>
+      </nav>
+
+      <main id="content" class="content">
+        <div id="tab-review" class="tab active">
+          <div id="concept-chips" class="concept-chips hidden" title="Concepts your code uses (found by reading its structure, no AI). Click one to learn it."></div>
+          <div id="live-feed" class="live-feed hidden"></div>
+          <div id="mode-panel" class="mode-panel hidden"></div>
+          <div id="hint-panel" class="hint-panel hidden"></div>
+          <div id="answer-area">
+          <div class="review-head">
+            <div id="review-title" class="review-title">Waiting for you to save a file...</div>
+            <div class="review-side">
+              <span id="review-model" class="review-model"></span>
+              <button id="btn-stop" class="stop hidden" title="Stop thinking and talking (Esc)">⏹ Stop</button>
+            </div>
+          </div>
+          <div id="problem-chip" class="problem-chip hidden" title="A real problem reported by VS Code (no AI)">
+            <span id="problem-text"></span>
+            <button id="btn-explain-problem" title="Ask Kiritan to explain this problem">Explain</button>
+          </div>
+          <div id="evidence" class="evidence hidden" title="What really happened when Kiritan checked your code"></div>
+          <div id="tests-panel" class="tests-panel hidden"></div>
+          <div id="review-body" class="review-body">
+            <p class="hint-text">Write some code and press <strong>Ctrl + S</strong>. I'll review it right away.</p>
+          </div>
+          <div id="plan-panel" class="proposal-panel plan-panel hidden"></div>
+          <div id="git-panel" class="proposal-panel git-panel hidden"></div>
+          <div id="proposal-panel" class="proposal-panel hidden"></div>
+          <div id="review-snippet" class="snippet hidden"></div>
+          <div id="fact-notes" class="fact-notes hidden"></div>
+          </div>
+        </div>
+
+        <div id="tab-code" class="tab">
+          <div id="code-file" class="code-file">No file reviewed yet</div>
+          <div id="code-view" class="code-view"></div>
+        </div>
+
+        <div id="tab-today" class="tab">
+          <div id="pc-load" class="pc-load">PC load: measuring...</div>
+          <div id="cloud-usage" class="pc-load hidden" title="Groq's free plan has daily limits. When they run out, Kiritan answers with the model on your laptop."></div>
+          <div id="db-status" class="pc-load hidden"></div>
+          <div id="stats" class="stats"></div>
+          <ul id="activity" class="activity"></ul>
+        </div>
+      </main>
+
+      <form id="ask-form" class="ask">
+        <input id="ask-input" placeholder="Ask Kiritan anything..." autocomplete="off" maxlength="2000">
+        <button type="button" id="btn-mic" class="mic" title="Checking for a speech recognizer...">🎤</button>
+        <button type="submit">Ask</button>
+      </form>
+
+      <div id="code-row" class="code-row hidden" title="Code with me: Kiritan writes, code checks it, you accept or reject. Nothing changes before you accept.">
+        <button id="btn-code-fix" title="Fix the problems in the open file (VS Code's errors, the code reader, failing tests)">🔧 Fix my code</button>
+        <button id="btn-code-write" title="Write what you typed in the box above, or the comment at your cursor in VS Code">✍ Write it</button>
+        <button id="btn-code-tests" title="Write tests for the open file. They're run in a copy of your folder first.">🧪 Write tests</button>
+        <button id="btn-plan" title="Type your idea in the box above (like: a shopping API with products and orders), then click: file tree, database, endpoints and steps">🏗 Plan a project</button>
+        <button id="btn-git" title="What changed, Git safety checks, a good commit message, and the commands to run yourself">📝 Commit coach</button>
+      </div>
+
+      <div class="toolbar">
+        <button id="btn-review-mode" title="Learning Mode gives hints. Engineering Review Mode gives the full A–F review with complete code.">📘 Learning</button>
+        <button id="btn-code" title="Code with me: Kiritan writes code with you (fix, write, tests)">✍ Code</button>
+        <button id="btn-full" title="Full A–F senior review of my last file, with complete improved code (works in any mode)">🧾 Full review</button>
+        <button id="btn-tests" title="Run this lesson's tests (no AI)">🧪 Run tests</button>
+        <button id="btn-look" title="Look at my screen now">👀 Look</button>
+        <button id="btn-review" title="Review my last file again (in the current mode)">🔁 Review</button>
+        <button id="btn-mode" title="Everyday mode is fast. Senior mode thinks harder.">⚡ Everyday</button>
+        <button id="btn-watch" title="Watch my screen while I code (only when my editor is in front)">📺 Watch: off</button>
+        <button id="btn-lang" title="Speak English or Japanese">EN</button>
+        <button id="btn-voice" title="Voice on/off">🔊</button>
+      </div>
+
+      <footer class="statusbar">
+        <span id="status" class="status-text dim">Starting...</span>
+        <span id="credit" class="credit">VOICEVOX</span>
+      </footer>
+    </section>
+
+    <div id="character-area" class="character-area">
+      <div id="bubble" class="bubble hidden" title="Click to stop talking"></div>
+      <div id="speech-controls" class="speech-controls hidden">
+        <button id="btn-pause" title="Pause">⏸</button>
+        <button id="btn-speed" title="Talking speed (click to change)">1.0×</button>
+      </div>
+      <div id="character" class="character" title="Click me to show or hide the panel">
+        <div class="drag-handle" title="Drag to move">⠿</div>
+        <div id="placeholder" class="placeholder">🎓</div>
+        <img id="portrait" class="hidden" alt="Your mentor">
+      </div>
+    </div>
+  </div>
+  <script src="renderer.js"></script>
+</body>
+</html>

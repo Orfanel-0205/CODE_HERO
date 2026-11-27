@@ -1,0 +1,86 @@
+{
+  "name": "kiritan-vscode",
+  "displayName": "Kiritan (CODE HERO mentor)",
+  "description": "Tells your local Kiritan mentor which file you're working on, your selection, VS Code's problems and failed terminal commands, and lets her propose code changes you accept or reject. It only talks to Kiritan on your computer.",
+  "version": "0.4.0",
+  "publisher": "code-hero",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.93.0"
+  },
+  "categories": [
+    "Education",
+    "Other"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "scripts": {
+    "test": "node --test test/lib.test.js",
+    "package": "node scripts/package.mjs"
+  },
+  "contributes": {
+    "commands": [
+      { "command": "kiritan.menu", "title": "Kiritan: Menu" },
+      { "command": "kiritan.askAboutSelection", "title": "Kiritan: Ask about the selected code" },
+      { "command": "kiritan.explainFunction", "title": "Kiritan: Explain this function" },
+      { "command": "kiritan.teachCode", "title": "Kiritan: Teach me this code (8 steps)" },
+      { "command": "kiritan.reviewFile", "title": "Kiritan: Review this file" },
+      { "command": "kiritan.fullReview", "title": "Kiritan: Full engineering review (A–F)" },
+      { "command": "kiritan.startGuidedSession", "title": "Kiritan: Start a guided session" },
+      { "command": "kiritan.toggleSharing", "title": "Kiritan: Pause / resume sharing" },
+      { "command": "kiritan.fixThis", "title": "Kiritan: Fix this (you review it first)" },
+      { "command": "kiritan.writeThis", "title": "Kiritan: Write this for me" },
+      { "command": "kiritan.writeTests", "title": "Kiritan: Write tests for this file" },
+      { "command": "kiritan.planProject", "title": "Kiritan: Plan a project (file tree, database, steps)" },
+      { "command": "kiritan.commitCoach", "title": "Kiritan: Commit coach" }
+    ],
+    "menus": {
+      "editor/context": [
+        { "command": "kiritan.askAboutSelection", "when": "editorHasSelection", "group": "kiritan@1" },
+        { "command": "kiritan.explainFunction", "group": "kiritan@2" },
+        { "command": "kiritan.teachCode", "group": "kiritan@2" },
+        { "command": "kiritan.reviewFile", "group": "kiritan@3" },
+        { "command": "kiritan.fixThis", "group": "kiritan@4" },
+        { "command": "kiritan.writeThis", "group": "kiritan@4" },
+        { "command": "kiritan.writeTests", "group": "kiritan@4" }
+      ]
+    },
+    "keybindings": [
+      { "command": "kiritan.askAboutSelection", "key": "ctrl+alt+k", "when": "editorTextFocus" }
+    ],
+    "configuration": {
+      "title": "Kiritan",
+      "properties": {
+        "kiritan.shareContext": {
+          "type": "boolean",
+          "default": true,
+          "description": "Share the open file, selection, cursor line and VS Code's problems with Kiritan (on this computer only)."
+        },
+        "kiritan.shareTerminalOutput": {
+          "type": "boolean",
+          "default": true,
+          "description": "Share the output of coding commands (node, npm, python...) you run in VS Code's terminal."
+        },
+        "kiritan.debounceMs": {
+          "type": "number",
+          "default": 2000,
+          "minimum": 500,
+          "description": "How long you must stop typing before the file is shared again (milliseconds)."
+        },
+        "kiritan.maxFileKB": {
+          "type": "number",
+          "default": 60,
+          "description": "Files bigger than this are shared by name only, without their content."
+        },
+        "kiritan.liveComments": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show Kiritan's live comments (what you just wrote, in technical terms) as faint text at the end of the line."
+        }
+      }
+    }
+  }
+}

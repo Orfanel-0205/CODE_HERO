@@ -1,0 +1,61 @@
+{
+  "id": "phase-1/02-scores",
+  "title": "Working with a list of scores",
+  "file": "scores.js",
+  "tests": "tests/scores.test.js",
+  "concepts": ["arrays", "loops", "parameters-return", "numbers", "conditions"],
+  "steps": [
+    {
+      "id": "task1",
+      "title": "total(scores): add up all the scores",
+      "concept": "loops",
+      "hints": [
+        "If you added up 90, 75 and 60 on paper, what number would you start with, and what would you do with each score?",
+        "To add up a list, keep a running total that starts at zero, then visit each item with a loop and add it to the total. At the end, return the total.",
+        "1. Make a changeable variable called sum, starting at zero.\n2. For each score in the list, add the score to sum.\n3. After the loop, return sum.",
+        "```js\nfunction total(scores) {\n  let sum = ___;\n  for (const score of scores) {\n    sum = sum + ___;\n  }\n  return ___;\n}\n```"
+      ],
+      "solution": "function total(scores) {\n  let sum = 0;\n  for (const score of scores) {\n    sum = sum + score;\n  }\n  return sum;\n}",
+      "solutionExplain": "sum starts at 0 (which is also the right answer for an empty list). The for...of loop visits each score once and adds it to sum. return gives the final sum back to the caller."
+    },
+    {
+      "id": "task2",
+      "title": "average(scores): total divided by how many",
+      "concept": "parameters-return",
+      "hints": [
+        "How do you calculate an average by hand? Which function that you already wrote could help?",
+        "An average is the total divided by the number of items. Functions can call other functions, so you can reuse total instead of writing the loop again.",
+        "1. Get the total of the scores by calling your total function.\n2. Divide it by how many scores there are (the list's length).\n3. Return the result.",
+        "```js\nfunction average(scores) {\n  return total(___) / scores.___;\n}\n```"
+      ],
+      "solution": "function average(scores) {\n  return total(scores) / scores.length;\n}",
+      "solutionExplain": "Reusing total means the adding logic lives in one place. scores.length is how many scores there are. (Task 4 handles the empty list.)"
+    },
+    {
+      "id": "task3",
+      "title": "highest(scores): the biggest score, with a loop",
+      "concept": "loops",
+      "hints": [
+        "If you looked through a list of numbers one by one, how would you remember the biggest one so far?",
+        "Keep a 'biggest so far' variable. Compare each item with it, and when an item is bigger, it becomes the new biggest so far. Careful: starting at zero breaks lists where every number is negative.",
+        "1. Start 'biggest so far' at the FIRST score in the list (not zero).\n2. For each score, if it is bigger than 'biggest so far', remember it instead.\n3. After the loop, return 'biggest so far'.",
+        "```js\nfunction highest(scores) {\n  let max = scores[___];\n  for (const score of scores) {\n    if (score ___ max) {\n      max = ___;\n    }\n  }\n  return max;\n}\n```"
+      ],
+      "solution": "function highest(scores) {\n  let max = scores[0];\n  for (const score of scores) {\n    if (score > max) {\n      max = score;\n    }\n  }\n  return max;\n}",
+      "solutionExplain": "max starts at the first score, so it works even when all scores are negative (starting at 0 would wrongly return 0). Each bigger score replaces max."
+    },
+    {
+      "id": "task4",
+      "title": "QA challenge: empty lists and not changing the input",
+      "concept": "conditions",
+      "hints": [
+        "What is the length of an empty list, and what happens when you divide by that number?",
+        "Edge cases need their own check BEFORE the normal logic. An if at the start of a function can return early with a special value, so the rest never runs.",
+        "1. At the start of average: if the list is empty, return zero.\n2. At the start of highest: if the list is empty, return null.\n3. Make sure no function sorts or changes the list.",
+        "```js\nfunction average(scores) {\n  if (scores.length === ___) {\n    return ___;\n  }\n  return total(scores) / scores.length;\n}\n```"
+      ],
+      "solution": "function average(scores) {\n  if (scores.length === 0) {\n    return 0;\n  }\n  return total(scores) / scores.length;\n}\n\nfunction highest(scores) {\n  if (scores.length === 0) {\n    return null;\n  }\n  let max = scores[0];\n  for (const score of scores) {\n    if (score > max) {\n      max = score;\n    }\n  }\n  return max;\n}",
+      "solutionExplain": "These are guard clauses: an early return for the special case keeps the main logic simple. Dividing by 0 gives NaN, and an empty list has no biggest item, so null says 'nothing here'. Thinking about empty, single-item and negative inputs is exactly how a QA engineer finds bugs."
+    }
+  ]
+}

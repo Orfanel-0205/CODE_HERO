@@ -1,0 +1,8 @@
+{
+  "name": "code-hero-workspace",
+  "private": true,
+  "description": "Your learning workspace. @types/node only teaches VS Code what exists in Node.js, so it can underline mistakes like print() instantly. It contains no runtime code.",
+  "devDependencies": {
+    "@types/node": "24.19.2"
+  }
+}
