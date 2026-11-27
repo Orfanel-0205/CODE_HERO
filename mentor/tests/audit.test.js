@@ -382,7 +382,12 @@ test("Kiritan records what she does (AI requests, start/stop) without the questi
   list[0] = list[0].replace("kiritan.started", "kiritan.STARTED");
   writeLines(path.join(auditDir, SEG1), list);
   const second = await start();
-  t.after(() => second.mentor.shutdown());
-  assert.equal(second.mentor.auditStatus.state, "failed");
-  assert.ok(second.events.some((e) => e.type === "info" && e.data.level === "warn" && /🛡 Audit check FAILED: line 1 of audit-000001\.jsonl was changed/.test(e.data.message)), "announced at startup");
+  try {
+    assert.equal(second.mentor.auditStatus.state, "failed");
+    assert.ok(second.events.some((e) => e.type === "info" && e.data.level === "warn" && /🛡 Audit check FAILED: line 1 of audit-000001\.jsonl was changed/.test(e.data.message)), "announced at startup");
+  } finally {
+    // Shut down BEFORE the folder is deleted: shutdown waits for the sandbox self-test, and Windows can't delete a
+    // folder a running process uses (M0 Step 5: this cleanup failed with EPERM when the order was the other way).
+    await second.mentor.shutdown();
+  }
 });

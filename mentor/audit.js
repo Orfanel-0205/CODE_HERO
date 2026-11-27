@@ -512,6 +512,10 @@ export class AuditLog {
       fs.writeFileSync(this.lockFile, JSON.stringify({ pid: process.pid, at: Date.now() }), { flag: "wx" });
       return { acquired: true, stale: this.foundStale ?? null };
     } catch (err) {
+      // Windows: while another process is DELETING the lock file ("delete pending"), creating it again fails with
+      // EPERM/EACCES/EBUSY, not EEXIST, for a moment. That's "busy, try again" (found in Step 5 under load; a real
+      // permission problem still ends with the 5 s "stayed locked" error).
+      if (["EPERM", "EACCES", "EBUSY"].includes(err.code)) return { acquired: false };
       if (err.code !== "EEXIST") throw err;
       const found = this.staleLock();
       if (found) {
