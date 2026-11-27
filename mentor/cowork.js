@@ -172,6 +172,7 @@ export class CoWorker {
     }
     const exercise = findExercise(file);
     const testsBefore = exercise ? await runExerciseTests(exercise, { content: code, signal, nodePath: m.config.verify.nodePath }) : null;
+    if (testsBefore) m.audit?.record("code.run", { what: "exercise tests (before writing)", file: label, ran: testsBefore.ran, passed: testsBefore.passed ?? 0, total: testsBefore.total ?? 0 });
     const testFileLabel = kind === "tests" ? m.label(path.join(path.dirname(file), `${path.basename(file, ext)}.test${ext || ".js"}`)) : "";
     const messages = prompts.codeTaskMessages({
       kind, instruction, fileLabel: label, codeLanguage: language, code,
@@ -231,6 +232,7 @@ export class CoWorker {
     // A blocked proposal never goes to VS Code, so no Accept button there can apply it.
     if (m.editorConnected && !proposal.blocked) m.pushEditorEvent("proposal", this.editorView(proposal));
     m.recordEvent({ kind: "code", title: `Proposed: ${title}`, file: label, files: proposal.files.length, ok: proposal.ok, say: say || "Proposed a change" });
+    m.audit?.record("proposal.created", { id: proposal.id, kind, files: proposal.files.map((f) => f.label), ok: proposal.ok, blocked: Boolean(proposal.blocked) });
     return proposal;
   }
 
@@ -391,6 +393,7 @@ export class CoWorker {
       sequence.push(...all.slice(0, last + 1));
     }
     const result = await m.sql.check(sequence.map((s) => ({ name: s.label, sql: s.sql })));
+    m.audit?.record("sql.check", { files: sequence.map((s) => s.label), connected: result.connected, ok: result.ok, failedFile: result.failedFile ?? null });
     if (!result.connected) return [{ ok: true, label: `· SQL not checked: ${result.error}` }];
     const earlier = sequence.filter((s) => !s.isNew).length;
     if (result.ok) {
@@ -412,6 +415,7 @@ export class CoWorker {
       for (const f of files) fileMap[path.relative(folder, f.path).split(path.sep).join("/")] = f.after;
       const testRel = path.relative(folder, tests[0].path).split(path.sep).join("/");
       const run = await runNodeTests(fileMap, testRel, { nodePath: options.nodePath, timeoutMs: 15000, signal });
+      m.audit?.record("code.run", { what: "new tests in a temporary copy", file: tests[0].label, passed: run.passed, failed: run.failed, timedOut: run.timedOut });
       if (run.timedOut) return [...checks, { ok: false, label: "⚠ The new tests didn't finish within 15 s.", output: run.output }];
       if (!run.passed && !run.failed) return [...checks, { ok: false, label: "⚠ The new tests didn't run (no test results).", output: run.output }];
       return [...checks, run.failed
@@ -420,6 +424,7 @@ export class CoWorker {
     }
     if (main && exercise) {
       const after = await runExerciseTests(exercise, { content: main.after, signal, nodePath: options.nodePath });
+      m.audit?.record("code.run", { what: "exercise tests (proposed code)", file: main.label, ran: after.ran, passed: after.passed ?? 0, total: after.total ?? 0 });
       const was = testsBefore?.ran ? `${testsBefore.passed}/${testsBefore.total}` : "?";
       if (!after.ran) return [...checks, { ok: false, label: `⚠ The lesson's tests couldn't run: ${after.error}` }];
       const worse = testsBefore?.ran && after.passed < testsBefore.passed;
@@ -474,6 +479,7 @@ export class CoWorker {
     if (p.blocked) {
       // Not even "accept anyway": the code would contain ⟦REDACTED⟧ instead of a value.
       this.update(p, "pending", `🔑 ${BLOCKED_MESSAGE}`);
+      m.audit?.record("proposal.refused", { id, via, reason: "it contains a hidden-secret placeholder" });
       return { ok: false, blocked: true, error: BLOCKED_MESSAGE };
     }
     if (!p.ok && via === "voice") return { ok: false, error: "That change failed its checks, so accept it with the button if you really want it." };
@@ -512,6 +518,7 @@ export class CoWorker {
     this.update(p, "rejected", "Rejected. Nothing changed.");
     if (via !== "editor" && this.mentor.editorConnected) this.mentor.pushEditorEvent("resolved", { id, status: "rejected" });
     this.mentor.recordEvent({ kind: "code", title: `Rejected: ${p.file}`, say: "Rejected" }, { emit: false });
+    this.mentor.audit?.record("proposal.rejected", { id, via });
     return { ok: true };
   }
 
@@ -543,6 +550,7 @@ export class CoWorker {
       else fs.writeFileSync(f.path, f.before, "utf8");
     }
     this.update(p, "undone", "Undone. Your files are back to how they were.");
+    this.mentor.audit?.record("proposal.undone", { id, files: p.files.map((f) => f.label) });
     return { ok: true };
   }
 
@@ -594,6 +602,7 @@ export class CoWorker {
       kind: p.kind, source: p.source, title: `🔑 ${p.file}: secret moved to .env`, label: p.file, plan, checks, model: p.model, files,
       run: /\.(c|m)?js$/i.test(main) ? `node --env-file=.env ${start} (the --env-file flag loads .env into process.env)` : "",
     });
+    m.audit?.record("proposal.moved-to-env", { from: p.id, to: next.id, names });
     return { ok: true, id: next.id, blocked: Boolean(next.blocked) };
   }
 
@@ -640,6 +649,8 @@ export class CoWorker {
     this.update(p, "applied", message);
     p.viaEditor = viaEditor;
     this.mentor.recordEvent({ kind: "code", title: `Accepted: ${p.files.map((f) => f.label).join(", ")}`, ok: p.ok, say: "Accepted" });
+    // Which files changed and who wrote them (Kiritan herself, or VS Code). Never their contents.
+    this.mentor.audit?.record("proposal.accepted", { id: p.id, files: p.files.map((f) => f.label), passedChecks: p.ok, writtenBy: viaEditor ? "VS Code" : "Kiritan" });
     this.mentor.emit("say", p.ok ? "Done! Run it and see." : "Done. Remember, it didn't pass every check.");
   }
 

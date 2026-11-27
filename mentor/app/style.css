@@ -705,6 +705,7 @@ body.collapsed .drag-handle { opacity: 1; }
 .proposal-panel .p-check { font-size: 12px; margin: 3px 0; }
 .proposal-panel .p-check.bad { color: var(--fix); }
 .proposal-panel .p-status.replaced { color: var(--muted); }
+.pc-load.bad { color: var(--fix); font-weight: 600; } /* M0 Step 3: a failed audit check stays visible in red */
 .proposal-panel .p-blocked {
   margin: 6px 0; padding: 6px 8px; font-size: 12px; line-height: 1.4;
   border-left: 3px solid var(--hint); border-radius: 4px; background: rgba(255, 255, 255, 0.04);

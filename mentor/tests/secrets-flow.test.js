@@ -104,10 +104,14 @@ async function setup(t) {
     await mentor.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
   });
-  // Everything Kiritan wrote to disk (logs, activity.jsonl, teaching.json, undo copies...).
-  const saved = () => {
+  // Everything Kiritan wrote to disk (logs, activity.jsonl, teaching.json, undo copies, the audit log...).
+  // The audit log writes in the background (M0 Step 3): wait for it, and skip files that vanish while
+  // listing (its lock file and temp files come and go).
+  const saved = async () => {
+    await mentor.audit.flush();
     if (!fs.existsSync(logDir)) return "";
-    return fs.readdirSync(logDir, { recursive: true }).map((rel) => path.join(logDir, rel)).filter((f) => fs.statSync(f).isFile()).map((f) => fs.readFileSync(f, "utf8")).join("\n");
+    const read = (f) => { try { return fs.statSync(f).isFile() ? fs.readFileSync(f, "utf8") : ""; } catch { return ""; } };
+    return fs.readdirSync(logDir, { recursive: true }).map((rel) => read(path.join(logDir, rel))).join("\n");
   };
   const chatBodies = (fake) => fake.requests.filter((r) => /chat/.test(r.path)).map((r) => JSON.stringify(r.body)).join("\n");
   const latest = () => events.filter((e) => e.type === "proposal").at(-1)?.data;
@@ -127,7 +131,7 @@ test("a review of a file full of secrets: Groq gets ONLY placeholders, and nothi
   const job = events.filter((e) => e.type === "job-done").at(-1).data;
   assert.ok(job.notes.some((n) => /^🔑 \d+ secrets were hidden before asking the AI/.test(n)), job.notes.join("\n"));
   assert.ok(job.notes.some((n) => /^🔑 Line 1 has a Groq API key in the code/.test(n)), "a hard-coded secret warning, found by code");
-  assert.deepEqual(leaked(saved()), [], "no planted secret in any saved file");
+  assert.deepEqual(leaked(await saved()), [], "no planted secret in any saved file");
 });
 
 test("Groq down → Ollama answers: the LOCAL request gets placeholders too; a pasted secret in a question is hidden everywhere", async (t) => {
@@ -138,7 +142,7 @@ test("Groq down → Ollama answers: the LOCAL request gets placeholders too; a p
   assert.ok(chatBodies(ollama).length > 0, "Ollama answered");
   assert.deepEqual(leaked(chatBodies(ollama)), [], "no planted secret reached Ollama");
   assert.deepEqual(leaked(chatBodies(groq)), [], "nor Groq (it was asked first)");
-  assert.deepEqual(leaked(saved()), [], "the question title in the log is hidden too");
+  assert.deepEqual(leaked(await saved()), [], "the question title in the log is hidden too");
 });
 
 test("a provider error that echoes a secret: hidden in the window, the fallback note and the logs", async (t) => {
@@ -149,7 +153,7 @@ test("a provider error that echoes a secret: hidden in the window, the fallback 
   assert.match(visible, /Groq refused the request/, "the error is still explained");
   assert.deepEqual(leaked(visible), []);
   assert.ok(!visible.includes(FAKE_KEY), "the Groq key itself too");
-  assert.deepEqual(leaked(saved()), []);
+  assert.deepEqual(leaked(await saved()), []);
 });
 
 test("errors.log and the error popup: secrets hidden, the home folder becomes ~", () => {

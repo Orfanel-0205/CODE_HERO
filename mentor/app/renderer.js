@@ -88,6 +88,7 @@ const handlers = {
   "project-plan": renderPlan,
   "git-coach": renderGit,
   "db-status": renderDb,
+  "audit-status": renderAudit,
   "job-reset": ({ model }) => { // Groq failed halfway, so the local model starts the answer again
     ui.streaming = "";
     $("review-body").textContent = "…";
@@ -140,6 +141,7 @@ async function init() {
   for (const event of data.live ?? []) renderLive(event);
   if (data.plan) renderPlan(data.plan);
   renderDb(data.db);
+  renderAudit(data.audit);
   ui.speechSpeed = data.speechSpeed ?? 1;
   updateSpeechControls();
   if (data.voiceInput) setVoiceInput(data.voiceInput);
@@ -593,6 +595,26 @@ function renderDb(status) {
     ? `🐘 SQL checks: ${status.text}. Every migration runs in a test transaction (then it's undone) before you see it.`
     : status.configured ? `🐘 SQL checks are off: ${status.text}` : "🐘 SQL checks: not set up yet (README → PostgreSQL).";
   box.classList.remove("hidden");
+}
+
+// M0 Step 3: the audit log's check at startup. A failure is red and stays visible; it's never only in a log file.
+function renderAudit(status) {
+  const box = $("audit-status");
+  if (!status || status.state === "off") {
+    box.classList.add("hidden");
+    return;
+  }
+  const bad = status.state === "failed" || status.state === "unverifiable";
+  const reset = 'npm.cmd --prefix mentor run audit:reset -- --reason "what happened"';
+  let text;
+  if (status.state === "failed") text = `🛡 Audit check FAILED: ${status.message}. Recording is paused and nothing was re-anchored. After you've looked at it: ${reset}`;
+  else if (status.state === "unverifiable") text = `🛡 The audit log can't be checked: ${status.message} To start a new chain: ${reset}`;
+  else text = `🛡 Audit log: ${status.message} (detection, not prevention: it shows changes, it doesn't stop them).`;
+  if (status.aclWarning) text += ` ⚠ ${status.aclWarning}`;
+  box.textContent = text;
+  box.classList.toggle("bad", bad || Boolean(status.aclWarning));
+  box.classList.remove("hidden");
+  if (bad) showBubble("🛡 The audit check failed. Look at the Today tab.", 12000);
 }
 
 // ---------- Code with me (Phase 4.5) ----------

@@ -83,7 +83,7 @@ function send(type, data = null) {
 for (const type of ["info", "ready", "state", "job-start", "loading", "thinking", "token", "job-done",
   "job-error", "job-cancelled", "queued", "checking", "evidence", "stopped", "activity", "watch-ok", "countdown",
   "editor", "editor-connection", "terminal", "teaching", "tests", "analysis", "cloud-usage", "job-reset",
-  "proposal", "code-gate", "live", "project-plan", "git-coach", "db-status"]) {
+  "proposal", "code-gate", "live", "project-plan", "git-coach", "db-status", "audit-status"]) {
   mentor.on(type, (data) => send(type, data));
 }
 mentor.on("say", (text) => speak(text)); // short spoken lines from the Teacher (no AI)
@@ -371,6 +371,7 @@ ipcMain.handle("mentor:init", async () => ({
   live: live.recent,
   plan: planner.view(),
   db: mentor.dbStatus,
+  audit: mentor.auditStatus,
   speechSpeed,
   voiceInput: voiceInputInfo(),
 }));

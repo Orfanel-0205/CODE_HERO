@@ -25,6 +25,7 @@ import { conceptName } from "./curriculum.js";
 import {
   protectMessages, scanSecrets, scrubText, scrubDeep, registerKnownSecrets, forgetKnownSecrets, knownSecretsFromEnv, withArticle,
 } from "./privacy.js";
+import { AuditLog, defaultSecureDir, windowsAcl, WITNESS_FILE } from "./audit.js";
 import {
   verifyFile, describeEvidence, summarizeEvidence, provedWorking, rawEvidenceText, syntaxCheckCode,
   runSnippet, isLessonFile,
@@ -108,6 +109,11 @@ const DEFAULT_CONFIG = {
     reasoningEffort: "low",    // gpt-oss: "low" (fast), "medium" or "high" (Senior mode uses "high")
     timeoutSeconds: 60,
   },
+  audit: {
+    enabled: true,             // M0 Step 3: a signed, chained log of what Kiritan does (detection, not prevention)
+    maxSegmentMB: 5,           // a new file every 5 MB
+    retentionDays: 365,        // older closed files are pruned (each prune is recorded first)
+  },
   hideFromScreenshots: true,
   waitAfterSaveSeconds: 3,
   keepModelLoadedMinutes: 5,
@@ -115,7 +121,7 @@ const DEFAULT_CONFIG = {
   engineeringContextSize: 8192,
   maxFileKB: 60,
 };
-const GROUP_SETTINGS = ["voicevox", "screenWatch", "verify", "vscode", "voiceInput", "cloud"];
+const GROUP_SETTINGS = ["voicevox", "screenWatch", "verify", "vscode", "voiceInput", "cloud", "audit"];
 
 const wait = (ms, signal) => new Promise((resolve, reject) => {
   const timer = setTimeout(resolve, ms);
@@ -211,7 +217,7 @@ export class Mentor extends EventEmitter {
    * - logDir: where logs are saved (or set MENTOR_LOG_DIR)
    * - deps: replacements for captureScreen / captureIfCoding / verifyFile
    */
-  constructor({ config, root = ROOT, logDir = process.env.MENTOR_LOG_DIR || LOG_DIR, deps = {}, envFile = defaultEnvFile() } = {}) {
+  constructor({ config, root = ROOT, logDir = process.env.MENTOR_LOG_DIR || LOG_DIR, deps = {}, envFile = defaultEnvFile(), secureDir = null } = {}) {
     super();
     this.config = config ?? loadConfig();
     this.config.cloud ??= { ...DEFAULT_CONFIG.cloud };
@@ -224,9 +230,22 @@ export class Mentor extends EventEmitter {
     this.sql = deps.sql ?? (databaseUrl ? createSqlChecker({ url: databaseUrl }) : null);
     this.dbExamplePassword = Boolean(databaseUrl && usesExamplePassword(databaseUrl));
     this.dbStatus = { configured: Boolean(this.sql), ok: null, text: this.sql ? "checking..." : "not set up" };
+    this.auditStatus = { state: "off", message: "The audit log opens when Kiritan starts." };
     // M0 Step 2: whatever their format, the exact values from mentor/.env are hidden everywhere (AI requests, logs).
     this.knownSecrets = readKnownSecrets(envFile);
     registerKnownSecrets(this.knownSecrets);
+    // M0 Step 3: the audit log. The key and anchor live outside the logs (%APPDATA%\CODE_HERO\audit-secure);
+    // tests and window tests always use their own folder. Under `node --test`, permissions aren't touched.
+    const realLog = path.resolve(logDir).toLowerCase() === path.resolve(LOG_DIR).toLowerCase();
+    this.audit = new AuditLog({
+      dir: path.join(logDir, "audit"),
+      secureDir: secureDir ?? defaultSecureDir() ?? path.join(logDir, ".audit-secure"),
+      acl: process.env.NODE_TEST_CONTEXT ? null : windowsAcl,
+      witnessFile: realLog ? WITNESS_FILE : null,
+      maxSegmentBytes: this.config.audit.maxSegmentMB * 1024 * 1024,
+      retentionDays: this.config.audit.retentionDays,
+      onError: (err) => this.info(`🛡 Couldn't write to the audit log: ${err.message}`, "warn"),
+    });
     this.localAvailable = true;  // false when Ollama isn't running (Groq can still answer)
     this.usageFile = path.join(logDir, "cloud-usage.json");
     this.root = root;
@@ -431,6 +450,7 @@ export class Mentor extends EventEmitter {
   // ---------- Start and stop ----------
 
   async start({ watch = true, warmUp = true } = {}) {
+    this.openAudit();
     try {
       await this.checkOllama();
     } catch (err) {
@@ -489,6 +509,23 @@ export class Mentor extends EventEmitter {
     return this.dbStatus;
   }
 
+  /**
+   * M0 Step 3: opens the audit log and checks the whole chain (detection, not prevention).
+   * A failure is shown at startup, in the Today tab and by npm run audit:verify, never only in a log file.
+   * After a failure, recording pauses and nothing is re-anchored until you run audit:reset with a reason.
+   */
+  openAudit() {
+    this.auditStatus = this.config.audit.enabled
+      ? this.audit.open()
+      : { state: "off", message: "The audit log is switched off (config.json → audit.enabled)." };
+    this.emit("audit-status", this.auditStatus);
+    const s = this.auditStatus;
+    if (s.state === "failed") this.info(`🛡 Audit check FAILED: ${s.message}. Recording is paused and nothing was re-anchored (see the Today tab).`, "warn");
+    else if (s.state === "unverifiable") this.info(`🛡 The audit log can't be checked: ${s.message} (see the Today tab).`, "warn");
+    else if (s.aclWarning) this.info(`🛡 ${s.aclWarning}`, "warn");
+    this.audit.record("kiritan.started", { node: process.version, platform: process.platform });
+  }
+
   // Checks the Groq key and model once at start (a quick, free model list request).
   async checkCloud() {
     const model = this.config.cloud.model;
@@ -531,6 +568,8 @@ export class Mentor extends EventEmitter {
     for (const watcher of this.watchers.values()) watcher.close();
     this.watchers.clear();
     forgetKnownSecrets(this.knownSecrets);
+    this.audit.record("kiritan.stopped", {});
+    await this.audit.flush(); // every queued record is on disk before Kiritan exits
     // Free your GPU right away instead of waiting for the model to time out.
     if (this.state.loadedModel) {
       await Promise.race([ai.unload(this.config.ollamaUrl, this.state.loadedModel).catch(() => {}), wait(1500)]);
@@ -1107,6 +1146,7 @@ export class Mentor extends EventEmitter {
     const exercise = findExercise(file);
     if (!exercise) return null;
     const result = await runExerciseTests(exercise, { content: code, signal, nodePath: this.config.verify.nodePath });
+    this.audit.record("code.run", { what: "exercise tests", file: this.label(file), ran: result.ran, passed: result.passed ?? 0, total: result.total ?? 0 });
     return { exercise, result };
   }
 
@@ -1165,6 +1205,7 @@ export class Mentor extends EventEmitter {
       evidence = { checked: false, syntax: null, run: null, note: `The automatic check failed: ${err.message}` };
     }
     evidence.file = this.label(file);
+    if (evidence.run) this.audit.record("code.run", { what: "lesson file", file: evidence.file, unsaved: Boolean(evidence.unsaved), ok: evidence.run.ok, timedOut: evidence.run.timedOut });
     return evidence;
   }
 
@@ -1530,6 +1571,8 @@ export class Mentor extends EventEmitter {
       clearTimeout(slowHint);
     }
     if (signal?.aborted) throw abortError();
+    // M0 Step 3: who answered and how many secrets were hidden. Never the question, the code or the answer.
+    this.audit.record("ai.request", { kind, brain, model: brain === "cloud" ? shortModel(this.config.cloud.model) : model, hiddenSecrets: privacy.hidden, fallback: Boolean(fallbackNote) });
     return { raw, brain, model: brain === "cloud" ? this.brainLabel(route, model) : model, fallbackNote, hidden: privacy.hidden, mask: privacy.mask };
   }
 
@@ -1622,6 +1665,7 @@ export class Mentor extends EventEmitter {
       return { ok: true, label: "✓ Syntax checked (not run)" };
     }
     const run = await runSnippet(code, options);
+    if (run.ran) this.audit.record("code.run", { what: "Kiritan's suggested code", file: this.label(file), ok: run.ok, timedOut: run.timedOut });
     if (!run.ran) return { ok: true, label: `✓ Syntax checked (not run: ${run.reason})` };
     if (run.timedOut) return { ok: false, label: "⚠ Kiritan's code didn't finish within the time limit, so don't trust it.", output: run.output };
     if (!run.ok) return { ok: false, label: `⚠ Kiritan's code crashed when run (${run.error}), so don't trust it.`, output: run.output };

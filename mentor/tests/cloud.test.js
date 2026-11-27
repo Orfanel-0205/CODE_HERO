@@ -212,7 +212,12 @@ test("the key never appears in events, logs, or error messages (even if Groq ech
   mentor.ask("another question");
   await waitFor(() => done().length === 2, 5000, "answer 2");
   assert.ok(!JSON.stringify(events).includes(FAKE_KEY), "not in anything sent to the window");
-  const logs = fs.readdirSync(path.join(root, "logs")).map((f) => fs.readFileSync(path.join(root, "logs", f), "utf8")).join("\n");
+  // Every file in every subfolder, including the audit log (M0 Step 3), once its background writes are done.
+  await mentor.audit.flush();
+  const logDir = path.join(root, "logs");
+  const read = (f) => { try { return fs.statSync(f).isFile() ? fs.readFileSync(f, "utf8") : ""; } catch { return ""; } };
+  const logs = fs.readdirSync(logDir, { recursive: true }).map((rel) => read(path.join(logDir, rel))).join("\n");
+  assert.match(logs, /"type":"ai\.request"/, "the audit log was read too");
   assert.ok(!logs.includes(FAKE_KEY), "not in any log file");
   groq.fail = { status: 400, message: `echo ${FAKE_KEY}` };
   await assert.rejects(createGroq({ apiKey: FAKE_KEY, url: groq.url }).chat({ model: "m", messages: [] }),
