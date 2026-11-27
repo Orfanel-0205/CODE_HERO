@@ -1,6 +1,6 @@
 # M0 "Foundation & Safety": Approved Plan and Implementation Checklist
 
-**Status:** design v2 approved 2026-11-28 with adjustments A–D. **Steps 0, 2, 3 and 4 done; Step 1 done by the learner** (commit `6eab847`). Step 5 (switching the sandbox on) waits for the learner's go-ahead.
+**Status:** design v2 approved 2026-11-28 with adjustments A–D. **Steps 0, 2, 3, 4 and 5 done; Step 1 done by the learner** (commit `6eab847`). Step 6 (optional T2 firewall, needs the learner's UAC approval) and Step 7 wait for the learner's go-ahead.
 **Rule for every step:** inspect → change the smallest safe thing → run the baseline commands (`docs/m0-baseline.md`) → report exact results → the learner commits.
 
 ## Words used precisely in this plan (and in all M0 docs)
@@ -196,15 +196,26 @@
 
 **Limitations kept:** seat belt, not boundary; accident prevention, not network isolation (the T2 firewall is optional Step 6); `os.userInfo()` shows your user name; a fast memory spike can go far before the watchdog acts; no CPU or process-count limits (T3); the copy check narrows but can't close time-of-check/time-of-use; results are **reported by the sandboxed run**, since code in the same process could print fake results (a trusted harness is a follow-up). Python is never run (adjustment C).
 
-### Step 5: Switch on the sandbox (tag `pre-sandbox` first)
-- [ ] `runSnippet`, `runNodeTests`, `verifyFile` (lesson runs), `runExerciseTests` → `sandbox.js`
-- [ ] **Test-result integrity (adjustment A):**
-  - Results from a sandboxed run are labeled **"reported by the sandboxed run"**, never "verified"
-  - **AI-generated code is never called verified or proven just because its own tests (or tests it ran inside the same process) report success.** The `proves` / "it works" path requires hand-written exercise tests, and even then the label says *sandbox-reported*
-  - A separate **trusted test harness** (results collected outside the process running the code under test) stays a **follow-up milestone**
-- [ ] Denials in the output → *"⚠ blocked: it tried to write outside its sandbox"*; an AI proposal with denials fails its checks
-- [ ] Today tab: *"🔒 Sandbox: self-test passed (seat belt, not a security boundary)"* and the audit line
-- [ ] Full baseline rerun + screenshots
+### Step 5: Switch on the sandbox (tag `pre-sandbox` first) ✅ (2026-11-28)
+- [ ] The learner tags `pre-sandbox` on `aa72220` (the Step 4 commit, before the switch): `git tag pre-sandbox aa72220`
+- [x] `runSnippet`, `runNodeTests`, `verifyFile` (the lesson **run**), `runExerciseTests` → `sandbox.js`
+  - Callers: `core` (`checkFile`, `testsFor`, `checkSuggestedCode`), `cowork` (4 places), `teaching` (through core), and the benchmark.
+  - **No fallback:** without a sandbox, or if its self-test failed, these functions **don't run anything** and return a "not run" result with the reason. A forgotten caller can't run code outside.
+  - Syntax checks (`node --check`) stay outside: they only parse.
+  - The lesson folder's own small files are copied in (never secret files), so `require("./helper.js")` and data files still work. Exercise tests get `_kit` + the exercise folder with their layout; unsaved code replaces the saved file in the copy only.
+- [x] **Test-result integrity (adjustment A):**
+  - Every run result is labeled **"reported by the sandboxed run"**: the evidence bar, the test panel, the AI's facts, Code-with-me checks, Kiritan's own code check. Never "verified".
+  - **Tests the AI wrote never prove anything** (`proves: false`), and neither does AI code that runs without crashing. Only the lesson's **hand-written** exercise tests can set `proves`, and they're still labeled sandbox-reported. `testsProveIt` and `provedWorking` are also false when the sandbox blocked something.
+  - A **trusted test harness** (results collected outside the process under test) stays a **follow-up milestone**.
+- [x] Denials → *"⚠ Blocked by the sandbox: it tried to write outside its sandbox"* in the evidence bar; *"⚠ blocked: … Don't accept it"* fails a Code-with-me proposal's checks; *"⚠ blocked: … Don't trust Kiritan's code"* for her own code
+- [x] Today tab: *"🔒 Sandbox: self-test passed (seat belt, not a security boundary)"*, red when unavailable (plus a speech bubble and a startup message), and the audit line. The self-test runs in the background at start; `sandbox.selftest` is recorded in the audit log.
+- [x] Window test `sandbox.e2e.mjs`: the Today line, a blocked write (nothing written), the sandbox label on a normal error, and **fail closed** (red line; the lesson file really didn't run). Screenshots checked.
+- [x] Full baseline rerun (numbers in `m0-baseline.md`)
+
+**Found while building Step 5:**
+1. **A Step 3 bug that only showed under the new load.** The audit log's cross-process lock failed now and then with `EPERM`. On Windows, *creating* a file while another process is still *deleting* the same name ("delete pending") gives "access denied", not "already exists". Now that's treated as "busy, try again". Verified: 8 runs in a row, then 3 rounds of 4 parallel copies (12/12), then the full suite twice.
+2. **Cleanup order matters with background processes.** A test deleted its folder while the sandbox self-test was still running inside it (`EPERM`). `Mentor.shutdown()` now waits for sandbox processes (`sandbox.idle()`, at most 5 s with an unref'd timer). The test shuts down explicitly before deleting.
+3. **Concurrent first runs share one self-test** (a cached promise), instead of starting two.
 
 ### Step 6 (optional, needs the learner's UAC approval): T2 firewall
 - [ ] A copy of `node.exe` in `mentor/sandbox/bin/` (version-checked and re-copied when Node updates, audited)

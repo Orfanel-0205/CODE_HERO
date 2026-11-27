@@ -112,7 +112,15 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
       - the child's PATH is used to find `node`, so it's resolved first
       - the `--test-reporter` path must be a `file://` URL
       - the 1 s memory watchdog let a fast bomb reach 2.7 GB
-    - Results are "reported by the sandboxed run", never "verified". Reusing the path of a deleted file whose tab stayed open made VS Code's TypeScript checker drop the jsconfig, so no `print` error appeared. Step 4 note: `%TEMP%` here inherits access for Administrators + 2 other local accounts, so sandbox temp folders need the same restriction.
+    - Results are "reported by the sandboxed run", never "verified".
+  - **Step 5 (sandbox ON):**
+    - `verifyFile` (the lesson run), `runSnippet`, `runNodeTests` and `runExerciseTests` take `{ sandbox }`. Without one, or with a failed self-test, they DON'T run, with no fallback. Pass `mentor.sandbox` (or a test `Sandbox` with a temp root).
+    - Only hand-written lesson tests may set `proves`; AI-written tests and AI code that "ran fine" never do.
+    - `core.checkSandbox()` runs in the background at start (Today line + `sandbox.selftest` audit record). `shutdown()` waits for `sandbox.idle()`.
+    - Window tests get `MENTOR_SANDBOX_DIR`; `MENTOR_NODE_PATH` overrides `verify.nodePath`.
+    - Window suite #9: `tests/e2e/sandbox.e2e.mjs` (fail closed via a sandbox path with a comma).
+    - The audit lock treats EPERM/EACCES/EBUSY as busy (Windows "delete pending").
+    - The learner tags `pre-sandbox` on `aa72220`. Reusing the path of a deleted file whose tab stayed open made VS Code's TypeScript checker drop the jsconfig, so no `print` error appeared. Step 4 note: `%TEMP%` here inherits access for Administrators + 2 other local accounts, so sandbox temp folders need the same restriction.
   - `privacy.js` (patterns, one-way redaction, one-way AI placeholders, no restoration of real secrets) + `secret-scan.js` / `npm run secrets:scan` / `.githooks/pre-commit`. **Test fixtures must build fake secrets at runtime** (the first-commit dry run found 8 false alarms; fixed with 6-character minimum values and `${` = interpolation).
   - Wording: Node's permission model is a **seat belt, never a security boundary**. Label protections as prevention / detection / mitigation / fail closed. Sandbox-reported test results are never called "verified".
   - **Never execute AI-generated Python** until T3 (AppContainer + Job Object) or other tested OS isolation exists.

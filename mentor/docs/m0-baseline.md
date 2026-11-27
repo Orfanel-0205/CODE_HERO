@@ -76,4 +76,15 @@ Notes:
 | Unit total | **245 tests: 244 pass, 0 fail, 1 skipped** (measured) = 229 + 16 new in `sandbox.test.js` (real sandboxed Node processes, about 10 s) |
 | Window suites, real VS Code, real database | **not rerun**: Step 4 added three new files (`sandbox.js`, `sandbox/no-network.cjs`, `tests/sandbox.test.js`) and **no app file imports them yet** (checked with grep). That's the same reason Step 0 skipped them. Step 5 switches the callers over, so it reruns everything. |
 
+## After Step 5 (2026-11-28): the sandbox switched on
+
+| Layer | Result |
+|---|---|
+| Unit total | **248 tests: 247 pass, 0 fail, 1 skipped** (measured 3 times) = 245 + 3 new fail-closed / blocked tests in `verify.test.js`; lesson runs, exercise tests and Kiritan's code checks now run in real sandboxes |
+| Window: stop / teach / smoke / voice / cloud / code / build / audit | **14 / 19 / 11 / 26 / 10 / 26 / 21 / 13 ✔**, all exit 0 (unchanged counts; teach, smoke and code now run lesson code in the sandbox) |
+| Window: sandbox (new, `tests/e2e/sandbox.e2e.mjs`) | **9 ✔**, exit 0: the self-test line; a blocked write (nothing written); the sandbox label; fail closed (red line, the file really didn't run) |
+| **Window total** | **9 suites, 149 checks, all pass** in one uninterrupted pass (`npm run test:e2e` now runs 9) |
+| Real VS Code | **8 ✔**, exit 0 |
+| Real database | **8 tests: 8 pass**; the password never appeared in the raw output |
+
 Rerun this baseline with the same commands before and after every M0 step.

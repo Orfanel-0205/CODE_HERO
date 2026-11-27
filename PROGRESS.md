@@ -193,3 +193,27 @@
   - **Attack your own protection,** and check the attack really ran: my first attack test was broken and gave a false "ALLOWED".
   - **"Best effort" in numbers:** the watchdog let a fast memory bomb reach 2.7 GB before stopping it. That's why a hard limit needs OS help (T3).
 - **Next:** commit Step 4, then Step 5 (switch Kiritan's code runs into the sandbox) when you say go.
+- **Committed by you** (`2970e57`, `aa72220`).
+
+### 2026-11-28: M0 Step 5, the sandbox is ON
+- **Changed:**
+  - Your lesson files, exercise tests, Kiritan's own suggested code and Code-with-me tests now run **only** in the sandbox.
+  - **No fallback:** if the sandbox's self-test fails, nothing runs at all (the Today tab says why in red).
+  - Every result says **"reported by the sandboxed run"**.
+  - **Tests the AI wrote can't prove code works anymore**; only your lessons' hand-written tests can.
+  - A blocked action shows as **"⚠ Blocked by the sandbox: it tried to …"**, and makes an AI proposal fail its checks.
+- **Tests (full baseline):**
+  - 248 unit tests: 247 pass, 0 fail, 1 skipped.
+  - 9 window suites, 149 checks: all pass (new: sandbox).
+  - Real VS Code: 8/8.
+  - Real database: 8/8.
+- **What you can learn from this step:**
+  - **Fail closed means "no fallback".** The easy mistake is "if the sandbox breaks, run it the old way", which quietly undoes the protection.
+  - **Test integrity:** code running in the same process as its tests could fake the results, so "it passed" is a *report*, not proof.
+  - **New load exposes old bugs:** the sandbox's extra processes made a hidden race in Step 3's lock appear (Windows "delete pending"), and a stress test confirmed the fix.
+  - **Order of cleanup:** wait for background processes before deleting their folders.
+- **Next:**
+  1. Tag `pre-sandbox`: `git tag pre-sandbox aa72220`.
+  2. Commit Step 5.
+  3. Start Kiritan and look at the 🔒 line in the Today tab.
+  4. Then Step 6 (optional firewall, needs your UAC approval) or Step 7 (retention + security docs + final check).
