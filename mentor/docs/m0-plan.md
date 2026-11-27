@@ -1,6 +1,6 @@
 # M0 "Foundation & Safety": Approved Plan and Implementation Checklist
 
-**Status:** design v2 approved 2026-11-28 with adjustments A–D. **Steps 0, 2 and 3 done; Step 1 done by the learner** (commit `6eab847`). Step 4 waits for the learner's go-ahead.
+**Status:** design v2 approved 2026-11-28 with adjustments A–D. **Steps 0, 2, 3 and 4 done; Step 1 done by the learner** (commit `6eab847`). Step 5 (switching the sandbox on) waits for the learner's go-ahead.
 **Rule for every step:** inspect → change the smallest safe thing → run the baseline commands (`docs/m0-baseline.md`) → report exact results → the learner commits.
 
 ## Words used precisely in this plan (and in all M0 docs)
@@ -147,14 +147,54 @@
 - Stale-lock cleanup is best effort.
 - The ACL check stops other accounts, not admins taking ownership.
 
-### Step 4: Sandbox T1 (prevention against accidents, mitigation, fail closed): built but not switched on yet
-- [ ] `sandbox.js`: a **fresh temp folder per run**; approved files copied **by content** (`lstat` must be a regular file; `realpath` must stay inside the approved source folder; allowed type and size); nothing copied back
-- [ ] `node --permission` with read and write **only** for that folder; `--max-old-space-size` (a heap limit only); `--require no-network.cjs`; a minimal environment; `NODE_OPTIONS` cleared; `execFile` without a shell; a timeout; a 1 MB output cap
-- [ ] `no-network.cjs` = **accident prevention only**, never called network isolation; it also removes `process._debugProcess` and blocks `http2` and TLS sockets
-- [ ] Memory watchdog (best effort, 1 s polling, 512 MB) documented as incomplete
-- [ ] **One sandbox process per test file** (`--test-isolation=none` inside it)
-- [ ] Startup self-test (write outside, start a program, a worker, the network, `_debugProcess`). Anything allowed → sandbox unavailable → **fail closed**, for AI code **and** the learner's lesson code
-- [ ] Negative tests for every item above + a junction in the source folder refused + a parent environment secret invisible + a memory bomb + an infinite loop + a fake old Node failing closed
+### Step 4: Sandbox T1 (prevention against accidents, mitigation, fail closed): built but not switched on yet ✅ (2026-11-28)
+- [x] `sandbox.js`: a **fresh folder per run** in `%LOCALAPPDATA%\CODE_HERO\sandbox\run-<random>`
+  - The sandbox folder itself is restricted to you + SYSTEM (Step 3 finding: `%TEMP%` lets other accounts in). If its permissions were widened it's recreated, which is safe because it only holds temporary runs.
+  - Approved files are copied **by content**: `lstat` must show a regular file, `realpath` must stay inside the approved source folder, the opened file's ID must equal the checked one, and allowed types and sizes are enforced, with safe destination paths.
+  - Nothing is copied back; the run folder is deleted, and leftovers older than 1 h are cleaned up.
+- [x] `node --permission`: **read** = the run folder, **write** = only its `work/` subfolder, so the preload and reporter in `.kiritan/` can't be changed on disk
+  - `--max-old-space-size=256` (a heap limit only), `--require no-network.cjs`
+  - a minimal environment built from scratch (no `NODE_OPTIONS`, no keys) + neutral Windows variables (finding 2)
+  - `execFile` with no shell, a timeout, a 1 MB output cap, and `node` resolved to its full path (finding 3)
+- [x] `sandbox/no-network.cjs` = **accident prevention only**. It blocks:
+  - `net`, `http`, `https`, `http2`, `tls`, `dgram`, `dns`, `inspector`, for `require` **and** `import`, via `module.registerHooks`
+  - `fetch`, `WebSocket`, `EventSource`
+  - `process._debugProcess` / `_debugEnd`
+  - **signals to other processes** (finding 1)
+  - adding more module hooks, and `process.getBuiltinModule` for those modules
+
+  23 bypass attempts were all blocked, in ESM and CommonJS. Unknown ones may exist.
+- [x] Memory watchdog (best effort, `tasklist` every 1 s, 512 MB). **Measured:** a slow Buffer bomb was stopped at 537 MB; a fast one (200 MB every 50 ms) reached **2.7 GB** in 1.5 s before it was stopped. Documented as incomplete: a hard limit needs a Job Object (T3).
+- [x] **One sandbox process per test file:** `runTestFile()` with `--test-isolation=none` and Kiritan's reporter as a `file://` URL (finding 5). A real lesson test with `_kit` runs 6/6 with the reference solution and fails with the `print` bug.
+- [x] **Self-test, fail closed:** 14 checks, about 130 ms:
+  - reading or writing outside, changing the helper files
+  - starting a program or a worker
+  - a network module, `fetch`
+  - `_debugProcess`, signalling Kiritan, `process.binding`
+  - the minimal environment, neutral variables, the permission API
+  - writing inside work/ must be **allowed**
+
+  If anything is wrong, `run()` refuses and returns `failClosed` with the reason. *Showing it at startup and refusing lesson code **and** AI code there is Step 5 (switching the callers).*
+- [x] Negative tests (`sandbox.test.js`, 16 tests):
+  - every item above
+  - a **junction** in the source folder refused, plus files outside it, unsafe paths, wrong types, oversize files
+  - a **parent environment secret invisible**
+  - a **heap bomb** and a **Buffer bomb**
+  - an **infinite loop**, a 1 MB output flood
+  - Stop (abort)
+  - nothing copied back
+  - a **fake old Node** (ignores `--permission`) and a missing Node, both failing closed
+  - real Windows ACLs on the sandbox folder
+
+**Found while building Step 4:**
+1. **Under `--permission`, sandboxed code could signal any process, including Kiritan (its parent).** Measured with a victim process. `no-network.cjs` now guards `process._kill`, which `process.kill` uses; the original stays in the preload's closure. Tested: the victim survives.
+2. **A "minimal" environment wasn't minimal on Windows.** libuv copies 11 system variables (USERNAME, USERPROFILE, PATH, …) from the parent when they're missing. The self-test caught it and failed closed. Now the sandbox sets them itself with neutral values (`USERNAME=kiritan-sandbox`, home = the run folder). Limit: `os.userInfo()` and `os.hostname()` ask Windows directly and still show your user and PC name.
+3. **An empty PATH broke finding `node`.** libuv looks the program up with the *child's* PATH, so `node` is now resolved with Kiritan's PATH first.
+4. **A file reached through a junction looks like a normal file to `lstat`** (measured). Only `realpath` shows where it really lives, so the copy check uses both.
+5. **On Windows, `--test-reporter` needs a `file://` URL**, not a path.
+6. **My first attack run had broken tests.** It was ESM, where `require` doesn't exist, and `process.mainModule` was simply undefined, so "ALLOWED" was a false alarm. A rerun in CommonJS really exercised those attacks: all blocked. Lesson: check that a security test *actually attacked* before trusting its pass.
+
+**Limitations kept:** seat belt, not boundary; accident prevention, not network isolation (the T2 firewall is optional Step 6); `os.userInfo()` shows your user name; a fast memory spike can go far before the watchdog acts; no CPU or process-count limits (T3); the copy check narrows but can't close time-of-check/time-of-use; results are **reported by the sandboxed run**, since code in the same process could print fake results (a trusted harness is a follow-up). Python is never run (adjustment C).
 
 ### Step 5: Switch on the sandbox (tag `pre-sandbox` first)
 - [ ] `runSnippet`, `runNodeTests`, `verifyFile` (lesson runs), `runExerciseTests` → `sandbox.js`
@@ -185,12 +225,13 @@
 
 ## Windows-specific limitations (keep in every security doc)
 1. **Junctions** can be created without admin. Handled by copying into a fresh folder instead of granting access to real folders; same-user malware swapping files during copying remains possible (time-of-check / time-of-use).
-2. **Node's permission model** is a seat belt; documented bypasses include `process._debugProcess` and existing file descriptors; unknown bugs may exist.
+2. **Node's permission model** is a seat belt; documented bypasses include `process._debugProcess` and existing file descriptors; unknown bugs may exist. It also doesn't stop signals to other processes (measured in Step 4; the preload guards them).
 3. **The network isn't restricted** by Node 24; the preload prevents accidents only; T2 (the firewall) may not cover localhost.
-4. **No real memory or process-count limit** without Job Objects (T3); `--max-old-space-size` limits the V8 heap only (a 1 GB Buffer test went through a 64 MB limit).
+4. **No real memory or process-count limit** without Job Objects (T3); `--max-old-space-size` limits the V8 heap only (a 1 GB Buffer test went through a 64 MB limit). The watchdog polls once a second: a fast Buffer bomb reached 2.7 GB before it was stopped (Step 4).
 5. **Windows 11 Home**: no Windows Sandbox and no Hyper-V; WSL2 is possible but heavy.
 6. **The ACLs on the key and anchor** stop other users, not programs running as you.
 7. **Defender** may slow or lock temp files (cleanup retries).
 8. **The T2 copy of `node.exe`** must be re-copied after Node updates; an admin can delete the firewall rule.
 9. **PowerShell 5.1** writes UTF-16 with `>>`, so never use it for `.gitignore` or config files.
 10. **PowerShell variable names ignore case** (`$p` overwrites `$P`): a bug seen while testing M0.
+11. **libuv copies 11 system variables** (USERNAME, USERPROFILE, PATH, …) into a child's environment when they're missing, so the sandbox sets them itself with neutral values. `os.userInfo()` and `os.hostname()` still show the real user and PC name.

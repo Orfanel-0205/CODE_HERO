@@ -100,7 +100,19 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
     - `core.openAudit()` runs first in `start()`; `shutdown()` flushes.
     - Record labels and counts only, never questions, code or file contents.
     - Window suite #8: `tests/e2e/audit.e2e.mjs`.
-    - The VS Code e2e now uses a new `_e2e-vscode-<id>` folder per run. Reusing the path of a deleted file whose tab stayed open made VS Code's TypeScript checker drop the jsconfig, so no `print` error appeared. Step 4 note: `%TEMP%` here inherits access for Administrators + 2 other local accounts, so sandbox temp folders need the same restriction.
+    - The VS Code e2e now uses a new `_e2e-vscode-<id>` folder per run.
+  - **Step 4 (sandbox T1, built, NOT switched on until Step 5):**
+    - `sandbox.js` (`Sandbox.run`, `runTestFile`, `selfTest`) + `sandbox/no-network.cjs`.
+    - Each run gets `%LOCALAPPDATA%\CODE_HERO\sandbox\run-<id>`: `.kiritan/` is read-only, `work/` is the only writable place.
+    - Files are copied by content (realpath + lstat + file-ID checks; junctions refused). The environment is minimal, with neutral Windows variables.
+    - The 14-check self-test fails closed. Tests use their own root (`defaultSandboxRoot()` is null under `node --test`).
+    - Measured on Node 24.16:
+      - `process.kill` to other processes works under `--permission`, so the preload guards `_kill`
+      - libuv copies 11 system env vars unless they're set
+      - the child's PATH is used to find `node`, so it's resolved first
+      - the `--test-reporter` path must be a `file://` URL
+      - the 1 s memory watchdog let a fast bomb reach 2.7 GB
+    - Results are "reported by the sandboxed run", never "verified". Reusing the path of a deleted file whose tab stayed open made VS Code's TypeScript checker drop the jsconfig, so no `print` error appeared. Step 4 note: `%TEMP%` here inherits access for Administrators + 2 other local accounts, so sandbox temp folders need the same restriction.
   - `privacy.js` (patterns, one-way redaction, one-way AI placeholders, no restoration of real secrets) + `secret-scan.js` / `npm run secrets:scan` / `.githooks/pre-commit`. **Test fixtures must build fake secrets at runtime** (the first-commit dry run found 8 false alarms; fixed with 6-character minimum values and `${` = interpolation).
   - Wording: Node's permission model is a **seat belt, never a security boundary**. Label protections as prevention / detection / mitigation / fail closed. Sandbox-reported test results are never called "verified".
   - **Never execute AI-generated Python** until T3 (AppContainer + Job Object) or other tested OS isolation exists.

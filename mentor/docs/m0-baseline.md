@@ -69,4 +69,11 @@ Notes:
 | Real VS Code | **8 ✔, twice in a row**, after giving each run a new fixture folder. The first attempt in the full run was 5 ✔: the same stale-tab problem as in Step 2, now understood and fixed (m0-plan Step 3, finding 6). |
 | Real database | **8 tests: 8 pass**; the password never appeared in the raw output |
 
+## After Step 4 (2026-11-28)
+
+| Layer | Result |
+|---|---|
+| Unit total | **245 tests: 244 pass, 0 fail, 1 skipped** (measured) = 229 + 16 new in `sandbox.test.js` (real sandboxed Node processes, about 10 s) |
+| Window suites, real VS Code, real database | **not rerun**: Step 4 added three new files (`sandbox.js`, `sandbox/no-network.cjs`, `tests/sandbox.test.js`) and **no app file imports them yet** (checked with grep). That's the same reason Step 0 skipped them. Step 5 switches the callers over, so it reruns everything. |
+
 Rerun this baseline with the same commands before and after every M0 step.

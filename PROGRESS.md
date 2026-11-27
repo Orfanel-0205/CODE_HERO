@@ -175,3 +175,21 @@
   - **Screenshots catch what checks miss:** the warning text was technically correct but unreadable.
   - **Find the real cause, not the symptom:** "reload VS Code" only hid the stale-tab problem; a fresh folder name per run fixed it.
 - **Next:** commit Step 3 (suggested commits in the report), start Kiritan once (it creates the audit key folder), then Step 4 (the sandbox) when you say go.
+- **Committed by you** in 3 commits (`9ec2f61`, `ce73696`, `90f491b`). Every commit printed the secret-scan line, which proves the hook runs.
+
+### 2026-11-28: M0 Step 4, the sandbox (built, not switched on yet)
+- **Built:**
+  - `sandbox.js` runs code in a fresh folder per run, copying only approved files by content (a junction is refused) and copying nothing back.
+  - It uses Node's permission model (a seat belt, not a security boundary): read only its own folder, write only its `work/` folder, no programs or workers.
+  - A preload blocks network modules, `fetch`, debugging and signals to other processes. That's accident prevention, not network isolation.
+  - Limits: a timeout, a 1 MB output cap, a heap limit and a memory watchdog.
+  - **A 14-check self-test fails closed:** if anything forbidden works, nothing runs at all.
+- **Tests:** 245 unit tests: 244 pass, 0 fail, 1 skipped (16 new, all running real sandboxed processes).
+- **What you can learn from this step:**
+  - **Measure, don't assume:**
+    - Node's permission model does NOT stop signals to other processes, so sandboxed code could have stopped Kiritan.
+    - On Windows a "minimal" environment still leaked your user name.
+    - A file reached through a junction looks normal to `lstat`.
+  - **Attack your own protection,** and check the attack really ran: my first attack test was broken and gave a false "ALLOWED".
+  - **"Best effort" in numbers:** the watchdog let a fast memory bomb reach 2.7 GB before stopping it. That's why a hard limit needs OS help (T3).
+- **Next:** commit Step 4, then Step 5 (switch Kiritan's code runs into the sandbox) when you say go.
