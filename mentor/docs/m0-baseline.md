@@ -42,4 +42,20 @@
 | Smoke, Ollama unreachable (simulated with `MENTOR_OLLAMA_URL=http://127.0.0.1:9`) | clear message *"Ollama isn't running…"*, exit 1 after **0.3 s** (before: a vague 3-minute timeout) |
 | Other window suites, real VS Code, real database | not rerun: Step 0 changed no app code (new modules aren't used yet; only test files, `.gitignore`, `.gitattributes`, the hook and an npm script changed) |
 
+## After Step 2 (2026-11-28)
+
+| Layer | Result |
+|---|---|
+| Unit total | **210 tests: 209 pass, 0 fail, 1 skipped** (measured on the final code) = 193 + 17 new (`secrets-flow.test.js` 8, `privacy.test.js` +7, `secret-scan.test.js` +1, plus the binary test extended) |
+| Window: stop / teach / smoke / voice / cloud | **14 / 19 / 11 / 26 / 10 ✔**, all exit 0 (unchanged) |
+| Window: code | **26 ✔**, exit 0 (15 + 11 new: the 🔑 review note, the blocked card with no Accept, the Move button on screen, the masked diff, Groq never got the key, Move → `.env.example`, Accept writes `process.env`, no `.env` written) |
+| Window: build | **21 ✔**, exit 0 (needed `GIT_CEILING_DIRECTORIES`, see m0-plan Step 2 finding 7) |
+| **Window total** | **7 suites, 127 checks, all pass** in one uninterrupted final pass |
+| Real VS Code | **NOT re-verified: 5 ✔, exit 1, twice.** The 3 checks about VS Code's `print` problem time out because VS Code itself reports no "Cannot find name 'print'" for the fixture. Its only hint ("'name' is deprecated") comes from the browser (DOM) definitions, so the jsconfig isn't being applied by VS Code's TypeScript checker. Nothing on Kiritan's side of this path changed. Next: the learner reloads VS Code, then reruns `node mentor/tests/e2e/vscode.e2e.mjs`. |
+| Real database | **8 tests: 8 pass**, including the real PostgreSQL test; the password never appeared in the raw output |
+
+Notes:
+- The first window pass was **not** counted. A build check failed (finding 7), and while it ran I changed `privacy.js` (finding 5). The second pass hung in the test helper (finding 8). The numbers above come from a third, clean pass of all 7 suites on the final code.
+- The smoke output contains one "✖" character inside a passing check (it shows the real `print` error on screen). It isn't a failure.
+
 Rerun this baseline with the same commands before and after every M0 step.

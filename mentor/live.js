@@ -9,6 +9,7 @@
 import path from "node:path";
 
 import { parseJs } from "./analysis.js";
+import { scanSecrets } from "./privacy.js";
 
 /** Every name Kiritan uses, with a plain-English meaning (hand-written, checked by tests). */
 export const TERMS = {
@@ -58,6 +59,7 @@ export const TERMS = {
   "sql-query": { name: "SQL query", plain: "A command for the database: read (SELECT), add (INSERT), change (UPDATE) or remove (DELETE) rows." },
   "sql-parameterized": { name: "parameterized SQL query", plain: "Values go in separately ($1, $2...), so the database never treats user input as SQL. This is what stops SQL injection." },
   "sql-injection": { name: "SQL injection risk", plain: "User input glued into SQL text can change the command itself (for example, delete a table). Use $1 placeholders with a values array instead." },
+  "hardcoded-secret": { name: "hard-coded secret", plain: "A key or password written directly in the code. Anyone who sees the code (Git, GitHub, a screenshot) can use it. Put it in .env and read it with process.env.NAME." },
   "json": { name: "JSON", plain: "Turns objects into text (stringify) or text back into objects (parse)." },
 };
 
@@ -226,6 +228,15 @@ export function detectConstructs(code) {
         break;
     }
   });
+  // M0 Step 2: hard-coded secrets, found with privacy.js (the same rules as the commit scanner).
+  // The key is "rule#n", so it stays the same when other lines move, and it never holds the value.
+  const perRule = new Map();
+  for (const s of scanSecrets(code)) {
+    const n = (perRule.get(s.rule) ?? 0) + 1;
+    perRule.set(s.rule, n);
+    const what = s.rule === "secret-assignment" ? "secret" : s.label;
+    items.push({ key: `hardcoded-secret:${s.rule}#${n}`, id: "hardcoded-secret", line: s.line, label: `🔑 Hard-coded ${what}: move it to .env and read it with process.env`, level: "warn" });
+  }
   return items.sort((a, b) => a.line - b.line);
 }
 

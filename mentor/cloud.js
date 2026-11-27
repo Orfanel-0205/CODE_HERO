@@ -12,6 +12,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseEnv } from "node:util";
 
+import { redactSecrets } from "./privacy.js";
+
 export const DEFAULT_ENV_FILE = path.join(import.meta.dirname, ".env");
 export const GROQ_URL = "https://api.groq.com/openai/v1";
 
@@ -109,7 +111,9 @@ export function reasoningFor(model, effort) {
  */
 export function createGroq({ apiKey, url = GROQ_URL, fetchImpl = fetch } = {}) {
   if (!apiKey) throw new Error("No Groq key");
-  const hide = (text) => String(text ?? "").split(apiKey).join("[key hidden]");
+  // Provider error text can echo secrets (the key, or a key pasted into a question): hide them before
+  // the text reaches the window or a log (M0 Step 2).
+  const hide = (text) => redactSecrets(String(text ?? "").split(apiKey).join("[key hidden]")).text;
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` };
 
   async function request(endpoint, init, signal) {

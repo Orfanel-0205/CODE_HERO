@@ -31,6 +31,11 @@ groq.respond = (body) => {
   const prompt = body.messages.at(-1).content;
   if (!/Answer in exactly this format:\nPLAN:/.test(prompt)) return "GOOD: ok.\nFIX: Line 2: check the operator.\nHINT: Look at line 2.\nTEST IT: add(2, 3).\nSAY: Look at line 2.";
   if (prompt.includes("_e2e-code/hello.js")) return "PLAN: print isn't JavaScript, so I used console.log.\nFILE: lessons/phase-1-javascript/_e2e-code/hello.js\n```js\nconsole.log(\"Hello, CODE_HERO!\");\n```\nSAY: Now it prints.";
+  // M0 Step 2: like a real AI, it copies the placeholder it was given back into the code.
+  if (prompt.includes("_e2e-code/keys.js")) {
+    const placeholder = prompt.match(/⟦REDACTED:groq-key#\d+⟧/)?.[0] ?? "(no placeholder?)";
+    return `PLAN: A clearer start message.\nFILE: projects/_e2e-code/keys.js\n\`\`\`js\nconst key = "${placeholder}";\nconsole.log("server started");\n\`\`\`\nSAY: Clearer message.`;
+  }
   return `PLAN: add used minus, so I changed it to plus.\nFILE: projects/_e2e-code/math.js\n\`\`\`js\n${FIXED}\`\`\`\nSAY: add adds now.`;
 };
 const app = await launchApp({
@@ -92,6 +97,41 @@ try {
   await click("#btn-undo");
   await waitFor("undone", `/undone/.test(document.querySelector("#proposal-panel .p-status").textContent)`, 5000);
   check(fs.readFileSync(projectFile, "utf8") === BUGGY, "Undo put the file back");
+
+  // ---- M0 Step 2: a hard-coded key → warning, blocked proposal, "Move it to .env" ----
+  const secretFile = path.join(projectDir, "keys.js");
+  const fakeSecret = ["gsk", `${"E2E".repeat(4)}abcdefghijklmnopqrstuvwxyz0123456789`].join("_"); // built at runtime
+  fs.writeFileSync(secretFile, `const key = "${fakeSecret}";\nconsole.log("start");\n`);
+  await waitFor("review of keys.js", `/keys\\.js/.test(document.getElementById("review-title").textContent) && !document.getElementById("btn-stop").offsetParent`, 20000);
+  check(/🔑 Line 1 has a Groq API key in the code/.test(await text("#fact-notes")), "the review warns about the hard-coded key (found by code, not the AI)");
+  check(!(await text("#fact-notes")).includes("🛡 Fact check: 🔑"), "privacy notes aren't labeled as fact checks");
+  await click("#btn-code-fix");
+  await waitFor("blocked proposal", `/🔑 blocked/.test(document.getElementById("proposal-panel").textContent)`, 15000);
+  const blockedPanel = await text("#proposal-panel");
+  check(await evaluate(`!document.getElementById("btn-accept") && Boolean(document.getElementById("btn-move-env"))`), "a blocked proposal has NO Accept button (not even 'anyway'), only 🔑 Move it to .env");
+  check(/placeholder for a secret the AI never saw/.test(blockedPanel), "it explains why it's blocked");
+  await waitFor("panel scrolled into view", `(() => {
+    const b = document.getElementById("btn-move-env").getBoundingClientRect();
+    const c = document.getElementById("content").getBoundingClientRect();
+    return b.top >= c.top && b.bottom <= c.bottom;
+  })()`, 3000).catch(() => {});
+  check(await evaluate(`(() => {
+    const b = document.getElementById("btn-move-env").getBoundingClientRect();
+    const c = document.getElementById("content").getBoundingClientRect();
+    return b.top >= c.top && b.bottom <= c.bottom;
+  })()`), "the 🔑 Move it to .env button is on screen without scrolling");
+  check(!blockedPanel.includes(fakeSecret), "the diff never shows the real key");
+  check(!groq.requests.some((r) => JSON.stringify(r.body).includes(fakeSecret)), "Groq never received the key (only a placeholder)");
+  await app.screenshot(path.join(out, "e2e-code-blocked.png"));
+  await click("#btn-move-env");
+  await waitFor("moved proposal", `/process\\.env\\.GROQ_API_KEY/.test(document.getElementById("proposal-panel").textContent) && Boolean(document.getElementById("btn-accept"))`, 15000);
+  check(/\.env\.example/.test(await text("#proposal-panel")), "the new proposal adds the name to .env.example");
+  await app.screenshot(path.join(out, "e2e-code-moved.png"));
+  await click("#btn-accept");
+  await waitFor("applied", `/applied/.test(document.querySelector("#proposal-panel .p-status").textContent)`, 5000);
+  check(fs.readFileSync(secretFile, "utf8") === 'const key = process.env.GROQ_API_KEY;\nconsole.log("server started");\n', "Accept wrote process.env.GROQ_API_KEY (no secret in the code)");
+  check(fs.readFileSync(path.join(projectDir, ".env.example"), "utf8") === "GROQ_API_KEY=your-key-here\n", ".env.example has a fake value only");
+  check(!fs.existsSync(path.join(projectDir, ".env")), "Kiritan never writes .env (you type the real value yourself)");
 
   // ---- lessons/: she asks first ----
   const chatsBefore = groq.requests.filter((r) => r.path.endsWith("/chat/completions")).length;

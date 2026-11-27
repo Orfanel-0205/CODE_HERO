@@ -19,10 +19,16 @@ import * as prompts from "./prompts.js";
 import { isLessonFile, runNodeTests, syntaxCheckCode } from "./verify.js";
 import { findExercise, runExerciseTests, describeTests, testsProveIt } from "./exercises.js";
 import { analyzeCode } from "./analysis.js";
+import { containsPlaceholder, redactSecrets, moveSecretsToEnv } from "./privacy.js";
 
 export const CODE_KINDS = { fix: "Fixing", write: "Writing code in", tests: "Writing tests for", step: "Writing the next step in" };
 const MAX_FILES = 4;
 const BLOCKED_PATH = /(^|[\\/])(\.env[^\\/]*|\.git|node_modules)([\\/]|$)|\.(pem|key|pfx)$/i;
+// .env.example is the shareable template (names + fake values), so it may be written. .env never.
+const ENV_EXAMPLE = /(^|[\\/])\.env\.example$/i;
+
+// M0 Step 2: why a proposal with a placeholder can't be accepted, and the safe way out.
+export const BLOCKED_MESSAGE = "This change contains ⟦REDACTED⟧: a placeholder for a secret the AI never saw. Accepting it would put a broken value in your code, so it's blocked. Press 🔑 Move it to .env: the code will read the secret with process.env instead, and you type the real value into .env yourself.";
 const APPLY_TIMEOUT_MS = 15000;
 const hashOf = (text) => crypto.createHash("sha1").update(String(text ?? "")).digest("hex");
 
@@ -43,6 +49,7 @@ export class CoWorker {
       case "reject": return this.reject(Number(payload.id), { via: "window" });
       case "undo": return this.undo(Number(payload.id));
       case "gate": return this.answerGate(payload.answer);
+      case "moveToEnv": return this.moveToEnv(Number(payload.id)).catch((err) => ({ ok: false, error: err.message }));
       default: throw new Error(`Unknown Code-with-me action: ${action}`);
     }
   }
@@ -125,7 +132,7 @@ export class CoWorker {
    */
   isWritable(file) {
     const m = this.mentor;
-    if (BLOCKED_PATH.test(file)) return false;
+    if (BLOCKED_PATH.test(file) && !ENV_EXAMPLE.test(file)) return false;
     if (m.isInsideRoot(file)) return m.config.watchFolders.includes(m.rel(file).split("/")[0]);
     return this.inEditorWorkspace(file) && m.editorConnected;
   }
@@ -197,7 +204,7 @@ export class CoWorker {
       kind: "code", title, model: answer.model, raw: prose || "SAY: I couldn't write that one.", started, file, codeLanguage: language,
       evidence: null, facts: `${code}\n${problems.join("\n")}\n${testsBefore ? describeTests(testsBefore, exercise) : ""}\n${checks.map((c) => c.label).join("\n")}`,
       reviewMode: null, codeLineLimit: null, quiet: false, signal, proven, brain: answer.brain, fallbackNote: answer.fallbackNote,
-      transform: (text) => ({ text, notes }),
+      transform: (text) => ({ text, notes }), hiddenSecrets: answer.hidden, mask: answer.mask,
     });
     if (!files.length) return job;
     this.createProposal({ kind, source, title, label, plan: parsed.plan, say: parsed.say, checks, model: answer.model, files, packages: parsed.packages, run: parsed.run });
@@ -215,9 +222,14 @@ export class CoWorker {
         return { notes: [], ...f, beforeHash: hashOf(f.before ?? ""), hunks: diffHunks(ops), stats: diffStats(ops) };
       }),
     };
+    // M0 Step 2: the AI copied a placeholder instead of real code. Real secrets are never restored,
+    // so this proposal can't be accepted (anywhere); "Move it to .env" is offered instead.
+    const withPlaceholder = proposal.files.filter((f) => containsPlaceholder(f.after)).map((f) => f.label);
+    if (withPlaceholder.length) proposal.blocked = { files: withPlaceholder, message: BLOCKED_MESSAGE };
     this.proposals.set(proposal.id, proposal);
     m.emit("proposal", this.view(proposal));
-    if (m.editorConnected) m.pushEditorEvent("proposal", this.editorView(proposal));
+    // A blocked proposal never goes to VS Code, so no Accept button there can apply it.
+    if (m.editorConnected && !proposal.blocked) m.pushEditorEvent("proposal", this.editorView(proposal));
     m.recordEvent({ kind: "code", title: `Proposed: ${title}`, file: label, files: proposal.files.length, ok: proposal.ok, say: say || "Proposed a change" });
     return proposal;
   }
@@ -459,6 +471,11 @@ export class CoWorker {
     const m = this.mentor;
     const p = this.proposals.get(id);
     if (!p || p.status !== "pending") return { ok: false, error: "That change isn't waiting anymore." };
+    if (p.blocked) {
+      // Not even "accept anyway": the code would contain ⟦REDACTED⟧ instead of a value.
+      this.update(p, "pending", `🔑 ${BLOCKED_MESSAGE}`);
+      return { ok: false, blocked: true, error: BLOCKED_MESSAGE };
+    }
     if (!p.ok && via === "voice") return { ok: false, error: "That change failed its checks, so accept it with the button if you really want it." };
     if (this.isStale(p)) {
       this.update(p, "stale", "Your file changed after I wrote this, so I didn't apply it. Ask me again.");
@@ -502,6 +519,7 @@ export class CoWorker {
   resolveFromEditor({ id, action, message = "" } = {}) {
     const p = this.proposals.get(Number(id));
     if (!p) return { ok: false, error: "Unknown change." };
+    if (p.blocked && action === "applied") return { ok: false, error: "That change is blocked (it contains a placeholder), so it can't be applied." };
     clearTimeout(p.applyTimer);
     if (action === "applied" && ["pending", "applying"].includes(p.status)) this.applied(p, "Applied in VS Code. Press Ctrl+Z there to undo, and save when you're happy.", { viaEditor: true });
     else if (action === "rejected") return this.reject(p.id, { via: "editor" });
@@ -526,6 +544,73 @@ export class CoWorker {
     }
     this.update(p, "undone", "Undone. Your files are back to how they were.");
     return { ok: true };
+  }
+
+  // ---------- 5. A blocked proposal → "🔑 Move it to .env" (M0 Step 2) ----------
+
+  /**
+   * Turns a blocked proposal into a new one that reads the secret with process.env.NAME, plus the NAME
+   * (with a fake value) in the project's .env.example. No real secret is ever written by Kiritan:
+   * you type the real value into .env yourself. The new proposal gets the same checks and Accept / Reject.
+   */
+  async moveToEnv(id) {
+    const m = this.mentor;
+    const p = this.proposals.get(id);
+    if (!p || p.status !== "pending" || !p.blocked) return { ok: false, error: "That change isn't waiting for this anymore." };
+    const moved = moveSecretsToEnv(p.files.map((f) => ({ path: f.path, after: f.after })));
+    const names = moved.vars.map((v) => v.name);
+    const files = p.files.map((f, i) => ({
+      path: f.path, label: f.label, isNew: f.isNew, before: f.before, after: moved.files[i].after,
+      notes: moved.files[i].changed && /\.(c|m)?[jt]sx?$/i.test(f.path) && names.length
+        ? [...(f.notes ?? []), `🔑 **Environment variable**: the secret now comes from \`process.env\` (${names.map((n) => `\`${n}\``).join(", ")}), not from the code. The code can go to Git and GitHub; the value stays on your laptop.`]
+        : (f.notes ?? []),
+    }));
+
+    const folder = this.projectFolder(p.files[0].path);
+    const envExample = path.join(folder, ".env.example");
+    if (moved.vars.length && this.isWritable(envExample)) {
+      const proposed = files.find((f) => f.path === envExample);
+      const current = proposed ? proposed.after : (fs.existsSync(envExample) ? fs.readFileSync(envExample, "utf8") : null);
+      const missing = moved.vars.filter((v) => !new RegExp(`^\\s*${v.name}\\s*=`, "m").test(current ?? ""));
+      if (missing.length) {
+        const base = current ?? "";
+        const after = `${base}${base && !base.endsWith("\n") ? "\n" : ""}${missing.map((v) => `${v.name}=${v.example}`).join("\n")}\n`;
+        if (proposed) proposed.after = after;
+        else files.push({ path: envExample, label: m.label(envExample), isNew: current === null, before: current, after, notes: ["🔑 **.env.example**: the names your code needs, with fake values. Safe to commit. Your real values go in **.env**, which Git ignores."] });
+      }
+    }
+
+    const main = p.files[0].path;
+    const exercise = findExercise(main);
+    const checks = await this.check({ kind: p.kind === "tests" ? "fix" : p.kind, file: main, files, exercise, testsBefore: null });
+    const start = path.relative(folder, main).split(path.sep).join("/");
+    const plan = [
+      `🔑 The secret now comes from the environment${names.length ? `: ${names.map((n) => `\`process.env.${n}\``).join(", ")}` : ""}. After you accept:`,
+      `1. Create a file named \`.env\` next to \`.env.example\` and type your real value after ${names.length ? names.map((n) => `\`${n}=\``).join(" and ") : "the name"}. Kiritan never writes it.`,
+      "2. Check that `.gitignore` lists `.env` (📝 Commit coach checks it for you).",
+    ].join("\n");
+    this.update(p, "replaced", "Replaced by the version that reads the secret from .env (below).");
+    const next = this.createProposal({
+      kind: p.kind, source: p.source, title: `🔑 ${p.file}: secret moved to .env`, label: p.file, plan, checks, model: p.model, files,
+      run: /\.(c|m)?js$/i.test(main) ? `node --env-file=.env ${start} (the --env-file flag loads .env into process.env)` : "",
+    });
+    return { ok: true, id: next.id, blocked: Boolean(next.blocked) };
+  }
+
+  /** Where .env.example belongs: the nearest folder with a package.json (your project), else the file's own folder. */
+  projectFolder(file) {
+    const m = this.mentor;
+    const key = (p) => path.resolve(p).toLowerCase();
+    const stops = new Set([key(m.root), ...m.config.watchFolders.map((w) => key(path.join(m.root, w)))]);
+    const tops = new Set((m.activeEditor()?.workspaceFolders ?? []).map(key));
+    let dir = path.resolve(path.dirname(file));
+    while (!stops.has(key(dir))) {
+      if (fs.existsSync(path.join(dir, "package.json"))) return dir;
+      const parent = path.dirname(dir);
+      if (tops.has(key(dir)) || parent === dir) break;
+      dir = parent;
+    }
+    return path.dirname(file);
   }
 
   isStale(p) {
@@ -565,12 +650,15 @@ export class CoWorker {
     if (status !== "applying") this.mentor.info(`✍ ${message}`, status === "stale" || status === "pending" ? "warn" : "ok");
   }
 
-  // What the window gets (the diff only; the full files stay here).
+  // What the window gets (the diff only; the full files stay here). Removed and unchanged lines come from
+  // YOUR file, so secret-looking text in them is masked (M0 Step 2). Accept writes `after`, never the diff.
   view(p) {
+    const mask = (op) => (typeof op.text === "string" ? { ...op, text: redactSecrets(op.text).text } : op);
     return {
       id: p.id, kind: p.kind, status: p.status, message: p.message ?? "", file: p.file, plan: p.plan, ok: p.ok, model: p.model,
+      blocked: p.blocked ?? null,
       checks: p.checks.map(({ ok, label, output }) => ({ ok, label, output: output?.slice(0, 1500) ?? "" })),
-      files: p.files.map((f) => ({ label: f.label, isNew: f.isNew, stats: f.stats, hunks: f.hunks, notes: f.notes ?? [] })),
+      files: p.files.map((f) => ({ label: f.label, isNew: f.isNew, stats: f.stats, hunks: f.hunks.map(mask), notes: f.notes ?? [] })),
       packages: p.packages ?? [], run: p.run ?? "",
       canUndo: p.status === "applied" && Boolean(p.backup),
     };

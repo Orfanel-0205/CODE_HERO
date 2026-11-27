@@ -248,10 +248,12 @@ function finishJob(job) {
   }
   const notes = $("fact-notes");
   if (job.notes?.length) {
-    // Notes about which brain answered (☁) aren't fact checks, so they get their own line.
+    // Notes about which brain answered (☁) and privacy notes (🔑, found by code) aren't fact checks,
+    // so they get their own lines.
     const brainNotes = job.notes.filter((n) => n.startsWith("☁"));
-    const checkNotes = job.notes.filter((n) => !n.startsWith("☁"));
-    notes.textContent = [...brainNotes, checkNotes.length ? `🛡 Fact check: ${checkNotes.join("\n")}` : ""].filter(Boolean).join("\n");
+    const keyNotes = job.notes.filter((n) => n.startsWith("🔑"));
+    const checkNotes = job.notes.filter((n) => !n.startsWith("☁") && !n.startsWith("🔑"));
+    notes.textContent = [...brainNotes, ...keyNotes, checkNotes.length ? `🛡 Fact check: ${checkNotes.join("\n")}` : ""].filter(Boolean).join("\n");
     notes.classList.remove("hidden");
   }
   $("content").scrollTop = 0;
@@ -603,6 +605,13 @@ async function codeRequest(kind, instruction = "") {
   if (result && !result.ok && result.error) setStatus(`✍ ${result.error}`, "warn");
 }
 
+// M0 Step 2: a blocked proposal (it contains a hidden-secret placeholder) → the version that uses process.env.
+async function moveToEnv(id) {
+  setStatus("🔑 Moving the secret to .env...");
+  const result = await api.code("moveToEnv", { id });
+  if (result && !result.ok && result.error) setStatus(`🔑 ${result.error}`, "warn");
+}
+
 function renderCodeGate(gate) {
   const panel = $("proposal-panel");
   if (!gate) {
@@ -624,6 +633,7 @@ function renderCodeGate(gate) {
 
 const PROPOSAL_STATUS = {
   pending: "waiting for you", applying: "applying in VS Code…", applied: "✓ applied", rejected: "rejected", undone: "undone", stale: "not applied",
+  replaced: "replaced",
 };
 
 function renderProposal(p) {
@@ -636,8 +646,15 @@ function renderProposal(p) {
   const children = [
     h("div", { class: "p-head" },
       h("span", {}, `✍ Proposed change · ${p.files.map((f) => f.label.split("/").pop()).join(", ")} · +${added} −${removed}`),
-      h("span", { class: `p-status ${p.status}` }, PROPOSAL_STATUS[p.status] ?? p.status)),
+      h("span", { class: `p-status ${p.status}` }, p.blocked && p.status === "pending" ? "🔑 blocked" : (PROPOSAL_STATUS[p.status] ?? p.status))),
   ];
+  // M0 Step 2: a placeholder in the code means it can't be accepted. The safe way out sits right next to the
+  // reason, at the top, so it's on screen without scrolling (the first screenshot had it below the diff).
+  if (p.blocked && p.status === "pending") {
+    children.push(h("div", { class: "p-blocked", id: "p-blocked" },
+      h("div", {}, `🔑 ${p.blocked.message}`),
+      h("button", { class: "btn primary", id: "btn-move-env", onclick: () => moveToEnv(p.id), title: "Rewrites the code to read the secret with process.env, and adds the name to .env.example. You type the real value into .env yourself." }, "🔑 Move it to .env")));
+  }
   if (p.plan) children.push(richP(p.plan, "p-plan"));
   for (const c of p.checks) {
     const line = h("div", { class: `p-check${c.ok ? "" : " bad"}` }, c.label);
@@ -659,10 +676,10 @@ function renderProposal(p) {
   if (p.run) children.push(richP(`▶ **Try it:** ${p.run}`, "p-extra"));
   const row = h("div", { class: "row" });
   if (p.status === "pending") {
-    row.append(
-      h("button", { class: "btn primary", id: "btn-accept", onclick: () => api.code("accept", { id: p.id }) }, p.ok ? "✓ Accept" : "⚠ Accept anyway"),
-      h("button", { class: "btn", id: "btn-reject", onclick: () => api.code("reject", { id: p.id }) }, "✗ Reject"),
-    );
+    // A blocked proposal has no Accept at all (not even "anyway"): the code would contain ⟦REDACTED⟧
+    // instead of a value. Its way out (🔑 Move it to .env) is in the box at the top.
+    if (!p.blocked) row.append(h("button", { class: "btn primary", id: "btn-accept", onclick: () => api.code("accept", { id: p.id }) }, p.ok ? "✓ Accept" : "⚠ Accept anyway"));
+    row.append(h("button", { class: "btn", id: "btn-reject", onclick: () => api.code("reject", { id: p.id }) }, "✗ Reject"));
   }
   if (p.canUndo) row.append(h("button", { class: "btn", id: "btn-undo", onclick: () => api.code("undo", { id: p.id }) }, "↶ Undo"));
   if (row.children.length) children.push(row);

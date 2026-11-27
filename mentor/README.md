@@ -239,11 +239,22 @@ Click **📝 Commit coach** (or say "commit coach"). Kiritan shows:
 
 Kiritan only **reads** Git (`status`, `diff`, `log`). She never runs `add`, `commit` or `push`: you do, so the habit sticks. Secrets are removed from the diff before anything goes to the AI. Missing `.gitignore` lines are proposed as a change you accept. Not a repository yet? She explains Git and shows `git init`. After you accept a change, she reminds you to commit, at most every 10 minutes.
 
+### 🔑 Secrets stay on your laptop (M0)
+All of this is done by code (`privacy.js`), not by the AI:
+- **AI requests (Groq and Ollama):** keys and passwords become one-way placeholders like `⟦REDACTED:groq-key#1⟧` before anything is sent. The same secret keeps the same placeholder within one request, and a value found anywhere in a request is hidden everywhere in it. Nothing maps a placeholder back to a value.
+- **A proposal that contains a placeholder is blocked:** no Accept button (not even "anyway"), and it's never sent to VS Code. **🔑 Move it to .env** rewrites the code to `process.env.NAME` and adds `NAME=your-key-here` to the project's `.env.example`. You type the real value into `.env` yourself; Kiritan never writes `.env`. Start it with `node --env-file=.env server.js`.
+- **Warnings:** a hard-coded key or password shows as a 🔑 live comment and as a 🔑 note on reviews (line only, never the value).
+- **Saved to disk:** logs, `activity.jsonl`, `teaching.json`, `errors.log` and error popups hide secrets. Your home folder is written as `~`, except in `teaching.json`, which needs the real paths. Provider error text is cleaned too.
+- **Your own `mentor/.env`:** its exact key and password values are hidden everywhere, whatever their format.
+- **Before every commit:** `npm.cmd --prefix mentor run secrets:scan` (and the pre-commit hook) check the **staged** files, including UTF-16 files, and list any file they couldn't read.
+
+**Limits (detection by patterns reduces risk, it never removes it):** unknown key formats, a password that appears **only** in a plain sentence, secrets split or encoded (base64), and text in images aren't recognized. Your home path can still reach the AI inside terminal output or error text. Replacing it would silently change real paths in your code, so it's left as is. The real defense is keeping secrets in `.env`.
+
 ## Tests and benchmark (for developers)
 
 | Command | What it does |
 |---|---|
-| `npm test` | 172 automated tests (one real-PostgreSQL test runs only when `MENTOR_TEST_DATABASE_URL` is set), with no Ollama or GPU needed (fake Ollama). They cover the queue, Stop, fact checks, the `print` regression, bridge security, VS Code context, the code reader, **curriculum content (every example and answer is run)**, exercises (reference solutions must pass), the hint ladder, the Teach, Pair and Debug modes, **speech cleanup and the sentence pipeline, spoken commands, the real Windows recognizer**, and **Groq routing, privacy, fallbacks and key safety, plus Code with me**, and **live comments, the planner and build steps, the SQL checker's safety rules, and the Git coach on real temporary repositories** (a fake Groq, so no key or quota is used). |
+| `npm test` | 210 automated tests (one real-PostgreSQL test runs only when `MENTOR_TEST_DATABASE_URL` is set), with no Ollama or GPU needed (fake Ollama). They cover the queue, Stop, fact checks, the `print` regression, bridge security, VS Code context, the code reader, **curriculum content (every example and answer is run)**, exercises (reference solutions must pass), the hint ladder, the Teach, Pair and Debug modes, **speech cleanup and the sentence pipeline, spoken commands, the real Windows recognizer**, and **Groq routing, privacy, fallbacks and key safety, plus Code with me**, and **live comments, the planner and build steps, the SQL checker's safety rules, and the Git coach on real temporary repositories**, **secret handling (placeholders in every AI request, blocked proposals, scrubbed logs) and the staged-file scanner** (a fake Groq, so no key or quota is used). |
 | `npm run test:e2e` | Opens the real window: Stop (fake AI), Teach/Pair/Debug plus hints (fake AI), a smoke test (real AI and voice) with CPU, RAM and GPU measured, **voice** (a fake microphone says "teach me loops"; pause, speed and Stop are checked), **cloud** (fake Groq: label, usage, fallback), **code** (fix → diff → Accept → Undo; the lessons rule) and **build** (live comments over the real bridge; plan → PLAN.md → build a step → files on disk; Commit coach). Close Kiritan first. Window tests never use your real Groq key. |
 | `node tests/e2e/vscode.e2e.mjs` | Your **real VS Code** with the installed extension: connection, live file, VS Code's problems, the Explain button. It uses its own throwaway copy of the `print` bug, never your `hello.js`. |
 | `npm run bench` | Scores every installed model on 13 real Kiritan tasks. Results go to `bench/results/`. Nothing is downloaded. |
@@ -298,6 +309,8 @@ The small local AI is helpful but **not always right**. In testing it caught rea
 | `planner.js` | Plan a project: file tree, schema, endpoints and steps, then Pair mode |
 | `db.js` | PostgreSQL checks in `kiritan_sandbox`, always rolled back (uses the `pg` package) |
 | `gitcoach.js` | The Git coach: read-only Git, secret detection, commit messages |
+| `privacy.js` | The one place for finding and hiding secrets: patterns, placeholders for AI requests, redaction for logs, "Move it to .env" |
+| `secret-scan.js`, `scripts/scan-secrets.mjs` | The staged-file secret scan used by `npm run secrets:scan` and `.githooks/pre-commit` |
 | `prompts.js` | The mentor's instructions. Edit these to change how she teaches. |
 | `voicevox.js` | Kiritan's voice: starts the engine and turns text into speech |
 | `speech.js` | How she speaks: cleans text (never code), splits it into sentences, and makes audio sentence by sentence |

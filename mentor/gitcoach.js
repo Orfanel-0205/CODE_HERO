@@ -14,38 +14,21 @@ import fs from "node:fs";
 import path from "node:path";
 
 import * as prompts from "./prompts.js";
+import { scanSecrets, redactSecrets as hideSecrets, withArticle } from "./privacy.js";
 
 const READ_ONLY = new Set(["rev-parse", "status", "diff", "log", "check-ignore", "ls-files"]);
 
-// Things that must never be committed. The value is never shown, only where it is.
-export const SECRET_PATTERNS = [
-  { name: "a Groq API key", pattern: /gsk_[A-Za-z0-9]{20,}/g },
-  { name: "an OpenAI-style API key", pattern: /\bsk-[A-Za-z0-9_-]{20,}/g },
-  { name: "a GitHub token", pattern: /\bgh[pousr]_[A-Za-z0-9]{30,}/g },
-  { name: "an AWS access key", pattern: /\bAKIA[0-9A-Z]{16}\b/g },
-  { name: "a private key", pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/g },
-  { name: "a database password in a connection URL", pattern: /postgres(?:ql)?:\/\/[^:\s/@]+:[^@\s]+@/gi },
-  { name: "a hard-coded password", pattern: /\b(?:password|passwd|pwd|secret)\s*[:=]\s*["'][^"'\s]{4,}["']/gi },
-];
+// M0 Step 2: the Git coach uses privacy.js, the ONE place for secret patterns (the scanner, logs and AI
+// requests use the same rules, so a secret caught in one place is caught in all of them).
 
 /** Finds secrets in text. Returns [{ name, line }]: never the secret itself. */
 export function findSecrets(text) {
-  const found = [];
-  const lines = String(text).split("\n");
-  lines.forEach((line, index) => {
-    for (const { name, pattern } of SECRET_PATTERNS) {
-      pattern.lastIndex = 0;
-      if (pattern.test(line) && !/your-key-here|YOUR-PASSWORD|example|placeholder|xxxx/i.test(line)) found.push({ name, line: index + 1 });
-    }
-  });
-  return found;
+  return scanSecrets(text).map((s) => ({ name: withArticle(s.label), line: s.line }));
 }
 
 /** The same text with every secret replaced, so it can be shown or sent to the AI. */
 export function redactSecrets(text) {
-  let out = String(text);
-  for (const { pattern } of SECRET_PATTERNS) out = out.replace(pattern, "[secret hidden]");
-  return out;
+  return hideSecrets(text).text;
 }
 
 /** Runs a READ-ONLY git command. Anything else is refused (Kiritan never changes your repository). */

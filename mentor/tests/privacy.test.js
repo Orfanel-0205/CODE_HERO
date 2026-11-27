@@ -8,6 +8,7 @@ import os from "node:os";
 import {
   scanSecrets, redactSecrets, placeholderSecrets, containsPlaceholder, registerKnownSecrets, clearKnownSecrets,
   isSecretFileName, redactHomePath, isPlaceholderValue,
+  forgetKnownSecrets, knownSecretsFromEnv, protectMessages, PLACEHOLDER_RULE, moveSecretsToEnv, scrubText, scrubDeep, toEnvName, withArticle,
 } from "../privacy.js";
 
 // Fake credentials, assembled from pieces. Never real, never stored as one literal.
@@ -166,4 +167,140 @@ test("known exact secrets (from mentor/.env) are hidden even in a format no patt
 test("secret file names (.env, keys) are recognized; .env.example is not", () => {
   for (const f of [".env", "mentor/.env", ".env.local", "server.pem", "id_rsa", "C:\\x\\credentials.json", "app.key"]) assert.equal(isSecretFileName(f), true, f);
   for (const f of [".env.example", "mentor/.env.example", "keys.js", "env.js", "README.md"]) assert.equal(isSecretFileName(f), false, f);
+});
+
+// ---------- M0 Step 2 ----------
+
+test("regression (Step 2): an environment variable NAME is not a secret, but lower-case snake_case values still are", () => {
+  // privacy.js flagged its own name table ("bearer-token": "API_TOKEN") when the hook test copied it.
+  for (const line of ['"bearer-token": "API_TOKEN",', '{ keyEnv: "OPENAI_API_KEY" }', 'const password = "DATABASE_PASSWORD";', "SECRET_NAME=GROQ_API_KEY"]) {
+    assert.deepEqual(scanSecrets(line), [], `flagged: ${line}`);
+  }
+  assert.equal(scanSecrets(`token: "${["live", "tok", "9f2k"].join("_")}"`).length, 1, "the ALL_CAPS rule is case-sensitive");
+});
+
+test("AI requests: placeholders are consistent across ALL messages of one request, and the prompt rule is added", () => {
+  const messages = [
+    { role: "system", content: "You are a mentor." },
+    { role: "user", content: `My key is ${F.groq}` },
+    { role: "assistant", content: "ok" },
+    { role: "user", content: `Again: ${F.groq} and ${F.github}`, images: ["(base64 stays untouched)"] },
+  ];
+  const { messages: out, hidden } = protectMessages(messages);
+  assert.equal(hidden, 2);
+  assert.ok(noSecretLeft(JSON.stringify(out)), JSON.stringify(out));
+  assert.equal(out[1].content, "My key is ⟦REDACTED:groq-key#1⟧");
+  assert.equal(out[3].content, "Again: ⟦REDACTED:groq-key#1⟧ and ⟦REDACTED:github-token#2⟧");
+  assert.deepEqual(out[3].images, ["(base64 stays untouched)"]);
+  assert.ok(out[0].content.endsWith(PLACEHOLDER_RULE), "the rule goes into the system message");
+  assert.equal(messages[1].content, `My key is ${F.groq}`, "the caller's messages are not changed in place");
+  const clean = protectMessages([{ role: "system", content: "You are a mentor." }, { role: "user", content: "what is a loop?" }]);
+  assert.equal(clean.hidden, 0);
+  assert.equal(clean.messages[0].content, "You are a mentor.", "no rule when nothing was hidden");
+  assert.equal(protectMessages([{ role: "user", content: F.openai }]).messages[0].content, PLACEHOLDER_RULE, "no system message → one is added");
+});
+
+test("regression (Step 2 flow test): a secret found ANYWHERE in a request is hidden EVERYWHERE in it", () => {
+  const msgs = [{ role: "system", content: "s" }, { role: "user", content: `const dbPassword = "${F.password}";` }, { role: "user", content: `why is ${F.password} wrong?` }];
+  const out = protectMessages(msgs).messages;
+  assert.ok(!JSON.stringify(out).includes(F.password));
+  assert.equal(out[2].content, "why is ⟦REDACTED:secret-assignment#1⟧ wrong?", "same secret, same placeholder, even in a plain sentence");
+  // Short values are hidden only where a pattern found them, so a 1-letter password can't wipe out every "p".
+  // (The URL is built at runtime: the commit coach flagged the literal version of this line. Test hygiene.)
+  const tiny = ["postgres://u", "p@h/db is a plain path"].join(":");
+  assert.equal(protectMessages([{ role: "user", content: tiny }]).messages[1].content, "postgres://u:⟦REDACTED:url-password#1⟧@h/db is a plain path");
+});
+
+test("precision (Step 2 self-review): names in code aren't secrets, and generic letters-only values are hidden only where found", () => {
+  // A localStorage key or a header NAME (camelCase / kebab-case words) is not a secret...
+  for (const line of ['const TOKEN_KEY = "authToken";', 'const tokenHeader = "x-auth-token";']) assert.deepEqual(scanSecrets(line), [], `flagged: ${line}`);
+  // ...but real-looking secrets next to them still are. (Inputs built at runtime: test hygiene.)
+  const q = (value) => `"${value}"`;
+  assert.equal(scanSecrets(`app.use(session({ secret: ${q(["keyboard", "cat"].join(" "))} }));`).length, 1);
+  assert.equal(scanSecrets(`const password = ${q(["my", "secret"].join(""))};`).length, 1);
+  // The name filters are only for the generic rules: a camelCase URL password IS a password.
+  assert.equal(scanSecrets(["postgres://shop", "mySecretPass@localhost/shop"].join(":")).length, 1);
+  assert.deepEqual(knownSecretsFromEnv(["DB_PASSWORD", "my-secret-pass"].join("=")), ["my-secret-pass"], "values from .env are trusted as secrets");
+  // A letters-only value from the GENERIC rule is replaced where it was found, not everywhere: otherwise every
+  // "keyboard" in the prompt would become a placeholder, the AI would copy them, and every proposal would be blocked.
+  const out = protectMessages([{ role: "user", content: `const sessionSecret = ${q("keyboard")};` }, { role: "user", content: "my keyboard is broken" }]).messages;
+  assert.equal(out[1].content, 'const sessionSecret = "⟦REDACTED:secret-assignment#1⟧";');
+  assert.equal(out[2].content, "my keyboard is broken");
+});
+
+test("KNOWN LIMITATION (documented, not fixed): a password that appears ONLY in a plain sentence isn't recognized", () => {
+  // No pattern can tell "my password is <a real password>" from normal words. Kiritan catches it only if the same value
+  // is also in your code (see above) or in mentor/.env. The real defense: keep secrets in .env, never type them into chats.
+  assert.deepEqual(scanSecrets(`my password is ${F.password}`), []);
+});
+
+test("known secrets from mentor/.env: key-like names and URL passwords only; registering is counted per owner", () => {
+  const odd = ["pw", rnd(10), "end"].join("-");
+  const env = [`GROQ_API_KEY=${F.groq}`, `KIRITAN_DATABASE_URL=postgres://kiritan_checker:${F.password}@localhost:5432/kiritan_sandbox`,
+    `MY_SERVICE_TOKEN=${odd}`, "PORT=3000", "OLLAMA_URL=http://localhost:11434", "OPENAI_API_KEY=your-key-here", "# a comment"].join("\n");
+  assert.deepEqual(knownSecretsFromEnv(env).sort(), [F.groq, F.password, odd].sort());
+  assert.deepEqual(knownSecretsFromEnv("not = an env file ="), []);
+  registerKnownSecrets([odd]);
+  registerKnownSecrets([odd]); // a second Mentor in the same process
+  try {
+    forgetKnownSecrets([odd]);
+    assert.match(redactSecrets(`v=${odd}`).text, /known secret/, "still registered by the other owner");
+    forgetKnownSecrets([odd]);
+    assert.equal(redactSecrets(`v=${odd}`).text, `v=${odd}`, "gone once both owners forgot it");
+  } finally {
+    clearKnownSecrets();
+  }
+});
+
+test("Move it to .env: placeholders become process.env.NAME, and .env.example gets fake values only", () => {
+  const ph = (rule, n) => `⟦REDACTED:${rule}#${n}⟧`;
+  const code = [
+    `const key = "${ph("groq-key", 1)}";`,
+    `const again = '${ph("groq-key", 1)}';`,
+    `const pool = new Pool({ connectionString: "postgres://shop:${ph("url-password", 2)}@localhost:5432/shop" });`,
+    `const headers = { Authorization: "Bearer ${ph("bearer-token", 3)}" };`,
+    `const dbPassword = "${ph("secret-assignment", 4)}";`,
+    `const url = \`redis://u:${ph("url-password", 5)}@\${host}:6379\`;`,
+    `// old key: ${ph("github-token", 6)}`,
+    "",
+  ].join("\n");
+  const doc = `GROQ_API_KEY=${ph("groq-key", 1)}\n`;
+  const { files, vars } = moveSecretsToEnv([{ path: "C:/p/server.js", after: code }, { path: "C:/p/README.md", after: doc }, { path: "C:/p/x.js", after: "const a = 1;\n" }]);
+  assert.deepEqual(files[0].after.split("\n"), [
+    "const key = process.env.GROQ_API_KEY;",
+    "const again = process.env.GROQ_API_KEY;",
+    "const pool = new Pool({ connectionString: process.env.DATABASE_URL });",
+    "const headers = { Authorization: `Bearer ${process.env.API_TOKEN}` };",
+    "const dbPassword = process.env.DB_PASSWORD;",
+    "const url = `redis://u:${process.env.DATABASE_PASSWORD}@${host}:6379`;",
+    "// old key: your-token-here",
+    "",
+  ]);
+  assert.equal(files[1].after, "GROQ_API_KEY=your-key-here\n", "outside code: an obvious example value");
+  assert.equal(files[2].changed, false);
+  assert.deepEqual(vars, [
+    { name: "GROQ_API_KEY", example: "your-key-here" },
+    { name: "DATABASE_URL", example: "postgres://shop:YOUR-PASSWORD@localhost:5432/shop" },
+    { name: "API_TOKEN", example: "your-token-here" },
+    { name: "DB_PASSWORD", example: "your-password-here" },
+    { name: "DATABASE_PASSWORD", example: "your-password-here" },
+  ]);
+  for (const f of files) assert.equal(containsPlaceholder(f.after), false, f.path);
+  const envExample = vars.map((v) => `${v.name}=${v.example}`).join("\n");
+  assert.deepEqual(scanSecrets(envExample), [], "the .env.example lines pass the commit scanner");
+  assert.deepEqual(scanSecrets(files[0].after), []);
+  assert.equal(toEnvName("dbPassword"), "DB_PASSWORD");
+  assert.equal(toEnvName("api-key"), "API_KEY");
+  assert.equal(withArticle("AWS access key"), "an AWS access key");
+});
+
+test("saving to disk: scrubText hides secrets and the home folder; homePath:false keeps paths exact (teaching.json)", () => {
+  const home = os.homedir();
+  const text = `${home}\\Documents\\shop\\db.js failed with postgres://shop:${F.password}@localhost/shop`;
+  assert.equal(scrubText(text), "~\\Documents\\shop\\db.js failed with postgres://shop:[secret hidden: password in a connection URL]@localhost/shop");
+  const saved = scrubDeep({ file: `${home}\\Documents\\x.js`, hints: [`token = "${F.github}"`], level: 2, nothing: null }, { homePath: false });
+  assert.equal(saved.file, `${home}\\Documents\\x.js`, "the path stays exact");
+  assert.ok(!saved.hints[0].includes(F.github));
+  assert.equal(saved.level, 2);
+  assert.equal(saved.nothing, null);
 });

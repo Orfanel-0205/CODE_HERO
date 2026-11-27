@@ -85,7 +85,13 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
   - `planner.js` + `prompts.projectPlanMessages/parseProjectPlan/treePaths/buildStepMessages`: plan card → Start building (PLAN.md proposal + `teacher.startPairFromPlan`) → `coworker.requestBuild` (up to 8 files, NOTES/PACKAGES/RUN). Runs inside the VS Code workspace when the project is outside CODE_HERO.
   - `gitcoach.js`: read-only git (anything else throws), `findSecrets`/`redactSecrets` before the AI, `.gitignore` changes as proposals. **Never suggest `echo ... >> .gitignore` on Windows PowerShell 5.1: it writes UTF-16.**
   - The extension is v0.4.0 (needs a VS Code reload). Window test: `node mentor/tests/e2e/build.e2e.mjs` (two launches: bridge on for live comments, off for Accept).
-- **Kiritan 2.0 / M0 "Foundation & Safety" (approved 2026-11-28): follow `mentor/docs/m0-plan.md` step by step.** The baseline is in `mentor/docs/m0-baseline.md`: 7 window suites + 1 real-VS-Code suite (not "8 window suites"); voice = 26 checks + 1 timing line. Step 0 is done; **Step 1 (git init + first commit) belongs to the learner: never run git init/add/commit for them.**
+- **Kiritan 2.0 / M0 "Foundation & Safety" (approved 2026-11-28): follow `mentor/docs/m0-plan.md` step by step.** The baseline is in `mentor/docs/m0-baseline.md`: 7 window suites + 1 real-VS-Code suite (not "8 window suites"); voice = 26 checks + 1 timing line. Steps 0–2 are done; the learner made the root commit `6eab847` (123 files) on 2026-11-28, and `core.hooksPath` is `.githooks`. **Never run git add/commit/tag for them.**
+  - **Step 2 (secrets never leave the machine):**
+    - `privacy.protectMessages` runs inside `core.askAI` (the only door to Groq/Ollama): one-way placeholders, and a value found anywhere in a request is hidden everywhere in it. A one-way `mask` hides it in that job's title and log entry.
+    - A proposal containing `⟦REDACTED…⟧` is `blocked`: there's no Accept, it's never pushed to VS Code, and **🔑 Move it to .env** (`moveSecretsToEnv`) writes `process.env.NAME` + `.env.example`. Kiritan never writes `.env`.
+    - Logs, activity, `errors.log` (`describeCrash`) and `teaching.json` are scrubbed. `teaching.json` keeps exact paths; there's no `~` in AI requests, because it would change real paths in proposals.
+    - `ENV_NAME_VALUE` (case-sensitive ALL_CAPS) means env-var **names** aren't secrets.
+    - The scanner reads UTF-16 and lists the files it didn't scan.
   - `privacy.js` (patterns, one-way redaction, one-way AI placeholders, no restoration of real secrets) + `secret-scan.js` / `npm run secrets:scan` / `.githooks/pre-commit`. **Test fixtures must build fake secrets at runtime** (the first-commit dry run found 8 false alarms; fixed with 6-character minimum values and `${` = interpolation).
   - Wording: Node's permission model is a **seat belt, never a security boundary**. Label protections as prevention / detection / mitigation / fail closed. Sandbox-reported test results are never called "verified".
   - **Never execute AI-generated Python** until T3 (AppContainer + Job Object) or other tested OS isolation exists.
@@ -111,7 +117,7 @@ Mentor them through every level, not just coding. Teach the next level's thinkin
 - **CEO / founder:** customers, product, sales, pricing, finance, legal basics, leading people.
 
 ## Environment
-Windows 11, PowerShell, VS Code. Node v24, npm 11, Git 2.54, Python 3.12 (`python`) and 3.14 (`py`).
+Windows 11, PowerShell, VS Code. Node v24, npm 11, Git 2.54, Python 3.12 (`python`) and 3.14 (`py`). The learner's PowerShell execution policy blocks `npm.ps1`, so tell them to use `npm.cmd ...` in PowerShell.
 Laptop: HP Victus 15, i5-13420H, 16 GB RAM, RTX 4050 (6 GB VRAM).
 Local AI: Ollama 0.40 is installed. Tested 2026-11-09 on battery power:
 - gemma3:4b: 100% GPU, ~44 tokens/sec, can read images. Best pick for the mentor app.

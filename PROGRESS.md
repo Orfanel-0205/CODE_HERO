@@ -123,3 +123,35 @@
   - why **documentation examples must use obvious placeholders**
   - why a **test baseline must be measured, not remembered**
 - **Next (Step 1, yours):** follow "Step 1" in `mentor/docs/m0-plan.md`: `git init`, check the ignored files, `git add .`, run the secret scan, read the staged list, make your first commit, then turn on the hook.
+
+### 2026-11-28: M0 Step 1, your first commit 🎉
+- You ran Step 1 yourself: `git init`, checked the ignored files, staged 123 files, ran the secret scan (clean), read the list, and made commit `6eab847`. Then you turned on the hook.
+- **You solved a blocker yourself:** `npm` was blocked by PowerShell's execution policy, so you used `npm.cmd`.
+- **What you learned:**
+  - Expected **output** isn't a **command**: typing `gitignore:7:.env` made PowerShell look for a program with that name.
+  - PowerShell's execution policy (`npm.ps1` vs `npm.cmd`).
+  - Git's pager: press `q` to leave it.
+  - The `!!` lines show what Git ignores.
+  - How Git stores LF but gives Windows CRLF.
+- **Found afterwards:** the secret scanner skips UTF-16 files without telling you, which is a gap; the fix waits for your approval. The hook file also isn't marked executable for macOS and Linux.
+- **Next:** decide on the UTF-16 fix, then your second commit (the first one the hook really checks), then Step 2.
+
+### 2026-11-28: M0 Step 2, secrets never leave the machine
+- **Built (all by code, not by the AI):**
+  - Every AI request (Groq and Ollama) gets one-way placeholders like `⟦REDACTED:groq-key#1⟧` instead of keys and passwords.
+  - A proposal that copies a placeholder is **blocked**, and **🔑 Move it to .env** turns it into `process.env.NAME` + `.env.example`. You type real values into `.env` yourself.
+  - 🔑 warnings in live comments and reviews.
+  - Secrets hidden in logs, `errors.log`, `teaching.json` and error popups.
+  - The commit scanner reads UTF-16 now and names any file it couldn't read.
+- **Tests:**
+  - 210 unit tests: 209 pass, 0 fail, 1 skipped.
+  - 7 window suites, 127 checks: all pass.
+  - Real database: 8/8.
+  - Real VS Code suite: not re-verified, because VS Code's TypeScript checker isn't applying the lessons jsconfig. Reload VS Code, then rerun it.
+- **What you can learn from this step:**
+  - **Tests find what reviews miss:** a password typed in a question was hidden in the code part of the same request but not in the question. A test caught it.
+  - **Blocking makes false alarms expensive**, so detection rules need precision (`authToken` is a name, not a secret).
+  - **Write tests that document limits**, not only successes: a password ONLY in a plain sentence isn't recognized, and a test says so.
+  - **A hanging test is worse than a failing one:** every wait needs a time limit.
+  - **Environment changes break tests:** your `git init` changed what one test saw.
+- **Next:** reload VS Code, rerun the VS Code suite, then commit (see the suggested commits), then Step 3 (the audit log) when you say go.

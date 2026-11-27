@@ -23,6 +23,9 @@ import { analyzeCode, describeAnalysis } from "./analysis.js";
 import { findExercise, runExerciseTests, testsProveIt, describeTests } from "./exercises.js";
 import { conceptName } from "./curriculum.js";
 import {
+  protectMessages, scanSecrets, scrubText, scrubDeep, registerKnownSecrets, forgetKnownSecrets, knownSecretsFromEnv, withArticle,
+} from "./privacy.js";
+import {
   verifyFile, describeEvidence, summarizeEvidence, provedWorking, rawEvidenceText, syntaxCheckCode,
   runSnippet, isLessonFile,
 } from "./verify.js";
@@ -163,6 +166,32 @@ function defaultEnvFile() {
 
 const shortModel = (name) => String(name).replace(/^[\w-]+\//, ""); // "openai/gpt-oss-120b" → "gpt-oss-120b"
 
+// M0 Step 2: the exact secret values in mentor/.env (keys, the database password). Never logged or shown.
+function readKnownSecrets(file) {
+  if (!file) return [];
+  try {
+    return knownSecretsFromEnv(fs.readFileSync(file, "utf8"));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Hard-coded secrets in your code, found by code (not the AI): one warning per finding, never the value.
+ * Shown with reviews; the AI itself only ever saw a placeholder.
+ */
+export function secretWarningsFor(code) {
+  return scanSecrets(code).slice(0, 5).map((s) => `🔑 Line ${s.line} has ${withArticle(s.label)} in the code. Anyone who sees the code (Git, GitHub, a screenshot) gets it: move it to .env and read it with process.env.NAME. (Found by code; the AI only saw a placeholder.)`);
+}
+
+/** For logs/errors.log and the window: a crash with secrets hidden and your home folder as "~". */
+export function describeCrash(kind, err, now = new Date()) {
+  return {
+    line: scrubText(`${now.toISOString()} ${kind}: ${err?.stack ?? err}\n`),
+    message: scrubText(String(err?.message ?? err)),
+  };
+}
+
 export function friendlyError(err) {
   const message = String(err?.message ?? err);
   if (/memory/i.test(message)) {
@@ -195,6 +224,9 @@ export class Mentor extends EventEmitter {
     this.sql = deps.sql ?? (databaseUrl ? createSqlChecker({ url: databaseUrl }) : null);
     this.dbExamplePassword = Boolean(databaseUrl && usesExamplePassword(databaseUrl));
     this.dbStatus = { configured: Boolean(this.sql), ok: null, text: this.sql ? "checking..." : "not set up" };
+    // M0 Step 2: whatever their format, the exact values from mentor/.env are hidden everywhere (AI requests, logs).
+    this.knownSecrets = readKnownSecrets(envFile);
+    registerKnownSecrets(this.knownSecrets);
     this.localAvailable = true;  // false when Ollama isn't running (Groq can still answer)
     this.usageFile = path.join(logDir, "cloud-usage.json");
     this.root = root;
@@ -498,6 +530,7 @@ export class Mentor extends EventEmitter {
     for (const timer of [...this.saveTimers.values(), ...this.retryTimers]) clearTimeout(timer);
     for (const watcher of this.watchers.values()) watcher.close();
     this.watchers.clear();
+    forgetKnownSecrets(this.knownSecrets);
     // Free your GPU right away instead of waiting for the model to time out.
     if (this.state.loadedModel) {
       await Promise.race([ai.unload(this.config.ollamaUrl, this.state.loadedModel).catch(() => {}), wait(1500)]);
@@ -1183,6 +1216,7 @@ export class Mentor extends EventEmitter {
       contextSize: engineering ? this.config.engineeringContextSize : this.config.contextSize,
       maxTokens: engineering ? 1600 : (model === this.config.seniorModel ? 2000 : 500),
       codeLineLimit: engineering ? null : this.codeLimitFor(file, 3),
+      secretWarnings: secretWarningsFor(code),
       signal,
     });
   }
@@ -1400,7 +1434,7 @@ export class Mentor extends EventEmitter {
   async talkToAI({
     title, kind, model, messages, signal, file = null, code = null, codeLanguage = null,
     evidence = null, facts = "", reviewMode = null, contextSize, maxTokens, codeLineLimit = null, quiet = false,
-    fixLine = null, tests = null, analysis = null, proven = undefined, transform = null,
+    fixLine = null, tests = null, analysis = null, proven = undefined, transform = null, secretWarnings = [],
   }) {
     const route = this.chooseBrain(kind, messages);
     this.emit("job-start", {
@@ -1420,6 +1454,7 @@ export class Mentor extends EventEmitter {
     return this.finishJob({
       kind, title, model: answer.model, raw: answer.raw, started, file, codeLanguage, evidence, facts,
       reviewMode, codeLineLimit, quiet, signal, fixLine, proven, transform, brain: answer.brain, fallbackNote: answer.fallbackNote,
+      hiddenSecrets: answer.hidden, secretWarnings, mask: answer.mask,
     });
   }
 
@@ -1432,8 +1467,12 @@ export class Mentor extends EventEmitter {
    * Asks a brain and streams the answer as "token" events: Groq first (when route.cloud),
    * the local model if Groq can't answer. Returns { raw, brain, model, fallbackNote }.
    * Used by every AI job (talkToAI) and by Code with me (cowork.js).
+   * M0 Step 2: EVERY request (Groq and Ollama) goes through protectMessages first, so secrets become one-way
+   * placeholders (⟦REDACTED:groq-key#1⟧) and the AI never receives a real value. `hidden` says how many.
    */
   async askAI({ kind, model, messages, route = this.chooseBrain(kind, messages), signal, contextSize, maxTokens, engineering = false }) {
+    const privacy = protectMessages(messages);
+    messages = privacy.messages;
     let gotResponse = false;
     const slowHint = setTimeout(() => { if (!gotResponse) this.emit("loading"); }, 5000);
     let raw;
@@ -1491,7 +1530,7 @@ export class Mentor extends EventEmitter {
       clearTimeout(slowHint);
     }
     if (signal?.aborted) throw abortError();
-    return { raw, brain, model: brain === "cloud" ? this.brainLabel(route, model) : model, fallbackNote };
+    return { raw, brain, model: brain === "cloud" ? this.brainLabel(route, model) : model, fallbackNote, hidden: privacy.hidden, mask: privacy.mask };
   }
 
   /** One request to Groq. Senior mode asks the same model to think harder. */
@@ -1514,13 +1553,22 @@ export class Mentor extends EventEmitter {
     return result.text;
   }
 
-  async finishJob({ kind, title, model, raw, started, file, codeLanguage, evidence, facts, reviewMode, codeLineLimit, quiet, signal, fixLine = null, proven, transform = null, brain = "local", fallbackNote = null }) {
+  async finishJob({ kind, title, model, raw, started, file, codeLanguage, evidence, facts, reviewMode, codeLineLimit, quiet, signal, fixLine = null, proven, transform = null, brain = "local", fallbackNote = null, hiddenSecrets = 0, secretWarnings = [], mask = null }) {
+    // M0 Step 2: values hidden in this job's AI request are hidden in its title and answer too (window + logs),
+    // even where no pattern would recognize them. `mask` is used here and then dropped (never stored on the job).
+    if (mask) {
+      title = mask(title);
+      raw = mask(raw);
+    }
     // 1. Fact-check: remove invented errors and unchecked "fixed" claims
     //    (after removing line numbers the AI copied into its code). Groq's answers are checked too.
     const checked = factCheck(stripCopiedLineNumbers(raw), { evidence: facts, proven: proven ?? provedWorking(evidence) });
     let answer = checked.text;
     const notes = [...checked.notes];
     if (fallbackNote) notes.push(fallbackNote);
+    // Privacy notes (🔑) come from code, never from the AI.
+    notes.push(...secretWarnings);
+    if (hiddenSecrets) notes.push(`🔑 ${hiddenSecrets === 1 ? "1 secret was" : `${hiddenSecrets} secrets were`} hidden before asking the AI: it only saw ⟦REDACTED⟧ placeholders, never the real ${hiddenSecrets === 1 ? "value" : "values"}.`);
     // 2. Extra rules from the caller, like the hint ladder's level limits.
     if (transform) {
       const extra = transform(answer);
@@ -1652,9 +1700,10 @@ export class Mentor extends EventEmitter {
       const now = new Date();
       const time = now.toTimeString().slice(0, 5);
       const noteText = notes?.length ? `\n\n> 🛡 Fact check: ${notes.join(" ")}\n>\n> Original answer before the fact check:\n> ${String(raw).trim().split("\n").join("\n> ")}` : "";
+      // M0 Step 2: secrets hidden and your home folder written as "~" before anything reaches the disk.
       fs.appendFileSync(
         path.join(this.logDir, `${localDay(now)}.md`),
-        `\n## ${time} · ${kind} · ${title} · ${model}\n\n${answer.trim()}${noteText}\n`,
+        scrubText(`\n## ${time} · ${kind} · ${title} · ${model}\n\n${answer.trim()}${noteText}\n`),
       );
     } catch {
       // Saving the log should never crash the mentor.
@@ -1666,7 +1715,7 @@ export class Mentor extends EventEmitter {
    * These are the evidence Phase 6 will use to track what you really know.
    */
   recordEvent(event, { emit = true } = {}) {
-    const entry = { time: new Date().toISOString(), day: localDay(), ...event };
+    const entry = scrubDeep({ time: new Date().toISOString(), day: localDay(), ...event }); // M0: no secrets on disk
     const cache = this.readActivity(); // load old entries BEFORE writing (see appendActivity)
     try {
       fs.mkdirSync(this.logDir, { recursive: true });
@@ -1678,7 +1727,7 @@ export class Mentor extends EventEmitter {
   }
 
   appendActivity(job) {
-    const entry = {
+    const entry = scrubDeep({ // M0: no secrets on disk
       time: new Date().toISOString(),
       day: localDay(),
       kind: job.kind,
@@ -1692,7 +1741,7 @@ export class Mentor extends EventEmitter {
       seconds: job.seconds,
       evidence: job.evidence?.status ?? null,
       factChecks: job.notes.length,
-    };
+    });
     const cache = this.readActivity(); // load the old entries BEFORE writing, so this one isn't counted twice
     try {
       fs.mkdirSync(this.logDir, { recursive: true });

@@ -704,6 +704,12 @@ body.collapsed .drag-handle { opacity: 1; }
 .proposal-panel .p-plan { margin: 6px 0; font-size: 12.5px; }
 .proposal-panel .p-check { font-size: 12px; margin: 3px 0; }
 .proposal-panel .p-check.bad { color: var(--fix); }
+.proposal-panel .p-status.replaced { color: var(--muted); }
+.proposal-panel .p-blocked {
+  margin: 6px 0; padding: 6px 8px; font-size: 12px; line-height: 1.4;
+  border-left: 3px solid var(--hint); border-radius: 4px; background: rgba(255, 255, 255, 0.04);
+}
+.proposal-panel .p-blocked .btn { margin-top: 6px; }
 .proposal-panel .p-message { font-size: 12px; color: var(--muted); margin-top: 6px; }
 .proposal-panel .p-file { margin-top: 8px; font: 600 11.5px var(--mono); color: var(--muted); }
 .diff {

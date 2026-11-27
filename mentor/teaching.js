@@ -21,6 +21,7 @@ import {
 import { findExercise, findStep, describeTests } from "./exercises.js";
 import { analyzeCode, describeAnalysis } from "./analysis.js";
 import { numberLines, LANGUAGES } from "./core.js";
+import { scrubDeep } from "./privacy.js";
 
 export const TEACH_STEPS = [
   "What it is", "In simple words", "Why it exists", "A small example",
@@ -82,7 +83,9 @@ export class Teacher {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
       const { problem, ...rest } = this.state;
       const safeProblem = problem ? { ...problem, working: false } : null;
-      fs.writeFileSync(this.file, JSON.stringify({ ...rest, problem: safeProblem }, null, 1));
+      // M0 Step 2: secrets hidden in every saved text. Paths stay exact (homePath: false): they're used
+      // to find your files again after a restart.
+      fs.writeFileSync(this.file, JSON.stringify(scrubDeep({ ...rest, problem: safeProblem }, { homePath: false }), null, 1));
     } catch { /* never crash because of saving */ }
   }
 

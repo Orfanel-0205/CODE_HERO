@@ -69,10 +69,11 @@ test("secrets are found by code (file + line only), placeholders are ignored, an
   const url = ["postgres://shop", "Hunter22@localhost/shop"].join(":");
   const pw = ["password", ' = "letmein1"'].join("");
   const text = `const key = "${LEAKED}";\nconst url = "${url}";\nconst ${pw};\nGROQ_API_KEY=your-key-here\n`;
-  assert.deepEqual(findSecrets(text).map((s) => `${s.line}:${s.name}`), ["1:a Groq API key", "2:a database password in a connection URL", "3:a hard-coded password"]);
+  // M0 Step 2: the coach uses privacy.js (the same rules as the commit scanner, logs and AI requests).
+  assert.deepEqual(findSecrets(text).map((s) => `${s.line}:${s.name}`), ["1:a Groq API key", "2:a password in a connection URL", "3:a hard-coded secret"]);
   const hidden = redactSecrets(text);
   for (const secret of [LEAKED, "Hunter22", "letmein1"]) assert.ok(!hidden.includes(secret), `${secret} was hidden`);
-  assert.match(hidden, /\[secret hidden\]/);
+  assert.match(hidden, /\[secret hidden: Groq API key\]/);
 });
 
 test("Kiritan only runs READ-ONLY git commands: add, commit and push are refused", async () => {

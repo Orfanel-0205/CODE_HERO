@@ -1,6 +1,6 @@
 # M0 "Foundation & Safety": Approved Plan and Implementation Checklist
 
-**Status:** design v2 approved 2026-11-28 with adjustments A–D. **Step 0 done**; Step 1 is the learner's.
+**Status:** design v2 approved 2026-11-28 with adjustments A–D. **Steps 0 and 2 done; Step 1 done by the learner** (commit `6eab847`). Step 3 waits for the learner's go-ahead.
 **Rule for every step:** inspect → change the smallest safe thing → run the baseline commands (`docs/m0-baseline.md`) → report exact results → the learner commits.
 
 ## Words used precisely in this plan (and in all M0 docs)
@@ -26,21 +26,65 @@
 - [x] Smoke suite: clear "Ollama isn't running" precondition instead of a 3-minute timeout
 - [x] First-commit dry run on a throwaway copy: 121 files, nothing risky, `.env` ignored, scan clean
 
-### Step 1: The learner's first commit
-- [ ] `git init -b main` → `git status --short --ignored` → `git check-ignore -v mentor/.env`
-- [ ] `git add .` → `npm --prefix mentor run secrets:scan` (must exit 0) → `git diff --cached --stat`
-- [ ] `git commit -m "chore: initial commit of CODE_HERO workspace and Kiritan"`
-- [ ] `git config core.hooksPath .githooks` (every future commit gets scanned)
+### Step 1: The learner's first commit ✅ (2026-11-28, done by the learner)
+- [x] `git init -b main` → `git status --short --ignored` → `git check-ignore -v mentor/.env` (printed `.gitignore:7:.env`)
+- [x] `git add .` → `npm --prefix mentor run secrets:scan` (exit 0: 123 staged files, no secrets) → `git diff --cached --stat`
+- [x] `git commit -m "chore: initial commit of CODE_HERO workspace and Kiritan"` → root commit `6eab847`, 123 files
+- [x] `git config core.hooksPath .githooks` (every future commit gets scanned)
 
-### Step 2: Secrets never leave the machine
-- [ ] Every AI request (all providers) uses **one-way placeholders** (`⟦REDACTED:rule#n⟧`). No lookup table is kept.
-- [ ] Prompt rule: placeholders are hidden secrets; never copy them; use `process.env.NAME` + `.env.example`
-- [ ] **No automatic restoration of real secrets.** A proposal containing a placeholder is **blocked** (Accept disabled); "Move it to .env" offered instead; the learner types the real value into `.env`
-- [ ] Hard-coded secret detection → warnings in live comments and reviews
-- [ ] Diffs in Kiritan's window mask secret-looking text
-- [ ] Redaction before writing: `writeLog`, `appendActivity`, `recordEvent`, `teaching.json` free text, `errors.log`, error popups, provider error text, the Git coach (switch to `privacy.js`); home path → `~`
-- [ ] Known exact secrets from `mentor/.env` registered at startup
-- [ ] Tests: planted secrets of every type absent from fake Groq/Ollama request bodies, logs, `errors.log`; placeholder proposals can't be accepted
+**Checked afterwards (read-only):**
+- The working tree is clean; `.env.example` is the only env-style tracked file.
+- The index stores LF for all files, and the hook stays LF even after a fresh checkout.
+- A throwaway clone (where Git rewrote the text files with CRLF) passed the unit suite: 193 tests, 192 pass, 0 fail, 1 skipped.
+- The dry run counted 121 files because `m0-baseline.md` and `m0-plan.md` were written 3–4 minutes after it.
+
+**Findings:**
+- [x] **Fixed in Step 2.** **Gap (detection, fails open):** the scanner skips files with NUL bytes as binary, so a **UTF-16** file is never scanned. PowerShell 5.1's `>` writes UTF-16. Measured: a fake key in UTF-16 LE and BE files with a BOM was missed, while the UTF-8 copy was found. Those skipped files still count toward "N staged files checked". None of the 123 committed files were affected: Git sees all of them as text. **Proposed fix (needs approval):** decode UTF-16 with a BOM, and list any file that wasn't scanned by name.
+- [ ] The hook is stored as mode `100644`. Git for Windows runs it anyway (it checks the `#!` line), but macOS, Linux and WSL ignore a non-executable hook. Learner's fix: `git update-index --chmod=+x .githooks/pre-commit`.
+- `core.hooksPath` is local config. It isn't cloned, so every new clone needs `git config core.hooksPath .githooks` again, and `git commit --no-verify` skips the hook. The hook prevents **accidents**; it doesn't enforce anything.
+- PowerShell's execution policy blocks `npm.ps1`. Run `npm.cmd` from PowerShell, or the learner changes the policy themselves.
+
+### Step 2: Secrets never leave the machine ✅ (2026-11-28)
+- [x] Every AI request (all providers) uses **one-way placeholders** (`⟦REDACTED:rule#n⟧`): `protectMessages` in `core.askAI`, the only door for Groq and Ollama. No lookup table is kept.
+- [x] Prompt rule: placeholders are hidden secrets; never copy them; use `process.env.NAME` + `.env.example`. Added to the system message only when something was hidden.
+- [x] **No automatic restoration of real secrets.** A proposal containing a placeholder is **blocked**:
+  - no Accept button (not even "anyway"), and Accept is refused in code for the window, voice and VS Code
+  - never sent to VS Code
+  - **🔑 Move it to .env** rewrites the code to `process.env.NAME` and adds `NAME=fake-value` to `.env.example`
+  - the learner types the real value into `.env`; Kiritan never writes `.env`
+- [x] Hard-coded secret detection → 🔑 warnings in live comments (`live.js`) and review notes (`secretWarningsFor`)
+- [x] Diffs in Kiritan's window mask secret-looking text (removed/unchanged lines come from the learner's file); Accept writes `after`, never the diff
+- [x] Redaction before writing: `writeLog`, `appendActivity`, `recordEvent`, `teaching.json`, `errors.log` + error popups (`describeCrash`), provider error text (`cloud.js`), the Git coach (now uses `privacy.js`)
+  - home path → `~` in logs and `errors.log`
+  - **not** in `teaching.json` (it stores real paths to find files after a restart)
+  - **not** in AI requests (see limitations)
+- [x] Known exact secrets from `mentor/.env` registered at startup (key-like names + URL passwords only; counted per owner, forgotten at shutdown)
+- [x] Tests: planted secrets of every type absent from fake Groq/Ollama request bodies, logs, `errors.log`, `teaching.json` and window events; placeholder proposals can't be accepted; the window test checks the blocked card and the Move flow with screenshots
+
+**Found while building Step 2:**
+1. **Self-flag again:** `privacy.js` flagged its own name table (`"bearer-token": "API_TOKEN"`) when the hook test committed it. Fix: a value shaped like an env-var **name** (case-sensitive `ALL_CAPS_WITH_UNDERSCORES`) is a name, not a secret. Trade-off: a real password written like `THAT_ONE` is missed. Regression test added.
+2. **A secret hidden in one place but visible in another:** the flow test put a password in the code AND in a plain-language question. The code copy was replaced, but the question copy reached Ollama, and later the log. Fixes:
+   - a value found anywhere in a request is hidden everywhere in it (6+ characters only)
+   - a one-way `mask` hides it in that job's title and log entry
+3. **The only way forward was off screen:** the first screenshot had 🔑 Move it to .env below the diff. It moved into the explanation box, and the window test checks it's visible without scrolling.
+4. **`.env.example` couldn't be written:** Code with me blocked every `.env*` path, including the template (planner build steps silently skipped it). Only `.env.example` is allowed now; `.env` stays blocked.
+5. **Self-review: blocking makes false alarms expensive.** A false alarm like `const TOKEN_KEY = "authToken"` (a localStorage key name) would put placeholders into the AI request, the AI copies them back, and every proposal for that file would be blocked. Two precision rules, for the **generic** rules only (the ones that match on a variable name):
+   - camelCase/kebab-case letters-only values (`authToken`, `x-auth-token`) and ALL_CAPS env-var names are names, not secrets
+   - a generic value is hidden "everywhere in the request" only if it contains a digit or a symbol
+
+   Provider key formats, URL passwords and `.env` values are unaffected (`mySecretPass` in a URL is still a password).
+6. **My own test fixture would have blocked the learner's commit:** a literal toy database URL with a one-letter password in a new test. (A final scan then caught the same mistake twice more: in this very line, which first quoted the URL, and in three precision-test inputs. All are built at runtime or described in words now.) The Commit coach flagged it during the build window test. Fixed by building it at runtime (the Step 0 hygiene rule), and a scan of every changed file is now clean.
+7. **Step 1 changed the environment for one window test:** `projects/` is now inside CODE_HERO's repository, so the build test's "no repository yet" check found CODE_HERO's repo. The test now sets `GIT_CEILING_DIRECTORIES` to `projects/` to make its assumption explicit (checked: Git for Windows honors it).
+8. **A test that hung instead of failing (old harness bug, not Step 2):** the build suite waited 25 minutes in `quit()`. The window closed before answering a DevTools call, and the helper waited forever for that answer. Fixes in `tests/e2e/cdp.mjs`:
+   - a closed connection settles every waiting call
+   - `quit()` waits at most 3 s
+   - each suite in the baseline run is wrapped in `timeout`
+9. **The real VS Code suite is blocked by VS Code's own state:** VS Code's TypeScript checker isn't applying `lessons/phase-1-javascript/jsconfig.json` right now (no `print` error at all, and a browser-only hint), so 3 checks can't pass. Recorded as not re-verified (see `m0-baseline.md`). The learner reloads VS Code and reruns it.
+
+**Limitations kept (documented, tested where possible):**
+- A password that appears **only** in a plain sentence isn't recognized (a test documents this).
+- The home path can reach the AI inside terminal output or error text. Replacing it would silently change real paths in proposals.
+- Images (screenshots for Look) can't be redacted. They are local-only.
 
 ### Step 3: Audit log (detection, not prevention)
 - [ ] `audit.js`: JSON Lines, only `record()` / `verify()`, **HMAC-SHA256** chain (`prev` + `mac`)

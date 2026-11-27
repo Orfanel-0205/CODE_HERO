@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { Mentor, MENTOR_DIR } from "../core.js";
+import { Mentor, MENTOR_DIR, describeCrash } from "../core.js";
 import { Teacher } from "../teaching.js";
 import { CoWorker } from "../cowork.js";
 import { LiveCommentator } from "../live.js";
@@ -63,12 +63,13 @@ const voicePhrases = commandPhrases();
 // ---------- Never crash silently: log the problem and keep going ----------
 
 function logError(kind, err) {
-  const text = `${new Date().toISOString()} ${kind}: ${err?.stack ?? err}\n`;
+  // M0 Step 2: secrets hidden and your home folder written as "~", in the file AND in the popup.
+  const crash = describeCrash(kind, err);
   try {
     fs.mkdirSync(mentor.logDir, { recursive: true });
-    fs.appendFileSync(path.join(mentor.logDir, "errors.log"), text);
+    fs.appendFileSync(path.join(mentor.logDir, "errors.log"), crash.line);
   } catch { /* nowhere to write */ }
-  send("job-error", { message: `Something went wrong inside Kiritan (saved in logs/errors.log): ${err?.message ?? err}` });
+  send("job-error", { message: `Something went wrong inside Kiritan (saved in logs/errors.log): ${crash.message}` });
 }
 process.on("uncaughtException", (err) => logError("uncaughtException", err));
 process.on("unhandledRejection", (err) => logError("unhandledRejection", err));
