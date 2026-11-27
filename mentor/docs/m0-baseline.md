@@ -51,11 +51,22 @@
 | Window: code | **26 ✔**, exit 0 (15 + 11 new: the 🔑 review note, the blocked card with no Accept, the Move button on screen, the masked diff, Groq never got the key, Move → `.env.example`, Accept writes `process.env`, no `.env` written) |
 | Window: build | **21 ✔**, exit 0 (needed `GIT_CEILING_DIRECTORIES`, see m0-plan Step 2 finding 7) |
 | **Window total** | **7 suites, 127 checks, all pass** in one uninterrupted final pass |
-| Real VS Code | **NOT re-verified: 5 ✔, exit 1, twice.** The 3 checks about VS Code's `print` problem time out because VS Code itself reports no "Cannot find name 'print'" for the fixture. Its only hint ("'name' is deprecated") comes from the browser (DOM) definitions, so the jsconfig isn't being applied by VS Code's TypeScript checker. Nothing on Kiritan's side of this path changed. Next: the learner reloads VS Code, then reruns `node mentor/tests/e2e/vscode.e2e.mjs`. |
+| Real VS Code | **8 ✔, exit 0, after a VS Code reload.** Before the reload: 5 ✔, exit 1, twice. The 3 checks about VS Code's `print` problem timed out because VS Code itself reported no "Cannot find name 'print'" for the fixture. Its only hint ("'name' is deprecated") came from the browser (DOM) definitions: VS Code's TypeScript checker wasn't applying the jsconfig. After "Developer: Reload Window" the same test passed unchanged, so the cause was VS Code's state, not Kiritan. |
 | Real database | **8 tests: 8 pass**, including the real PostgreSQL test; the password never appeared in the raw output |
 
 Notes:
 - The first window pass was **not** counted. A build check failed (finding 7), and while it ran I changed `privacy.js` (finding 5). The second pass hung in the test helper (finding 8). The numbers above come from a third, clean pass of all 7 suites on the final code.
 - The smoke output contains one "✖" character inside a passing check (it shows the real `print` error on screen). It isn't a failure.
+
+## After Step 3 (2026-11-28)
+
+| Layer | Result |
+|---|---|
+| Unit total | **229 tests: 228 pass, 0 fail, 1 skipped** (measured) = 210 + 19 new in `audit.test.js` |
+| Window: stop / teach / smoke / voice / cloud / code / build | **14 / 19 / 11 / 26 / 10 / 26 / 21 ✔**, all exit 0 (unchanged) |
+| Window: audit (new, `tests/e2e/audit.e2e.mjs`) | **13 ✔**, exit 0: the Today line; a tampered log is red, recording pauses, and log + anchor are unchanged; a folder that isn't restricted gives a short warning |
+| **Window total** | **8 suites, 140 checks, all pass** (`npm run test:e2e` now runs 8) |
+| Real VS Code | **8 ✔, twice in a row**, after giving each run a new fixture folder. The first attempt in the full run was 5 ✔: the same stale-tab problem as in Step 2, now understood and fixed (m0-plan Step 3, finding 6). |
+| Real database | **8 tests: 8 pass**; the password never appeared in the raw output |
 
 Rerun this baseline with the same commands before and after every M0 step.

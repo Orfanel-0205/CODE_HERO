@@ -147,11 +147,31 @@
   - 210 unit tests: 209 pass, 0 fail, 1 skipped.
   - 7 window suites, 127 checks: all pass.
   - Real database: 8/8.
-  - Real VS Code suite: not re-verified, because VS Code's TypeScript checker isn't applying the lessons jsconfig. Reload VS Code, then rerun it.
+  - Real VS Code suite: 8/8 after a VS Code reload. Before that, VS Code's TypeScript checker wasn't using the lessons jsconfig, so VS Code never reported the `print` error.
+- **Committed by you** in 4 commits, one change each (`e060ed7` → `c5374f3`).
 - **What you can learn from this step:**
   - **Tests find what reviews miss:** a password typed in a question was hidden in the code part of the same request but not in the question. A test caught it.
   - **Blocking makes false alarms expensive**, so detection rules need precision (`authToken` is a name, not a secret).
   - **Write tests that document limits**, not only successes: a password ONLY in a plain sentence isn't recognized, and a test says so.
   - **A hanging test is worse than a failing one:** every wait needs a time limit.
   - **Environment changes break tests:** your `git init` changed what one test saw.
-- **Next:** reload VS Code, rerun the VS Code suite, then commit (see the suggested commits), then Step 3 (the audit log) when you say go.
+- **Next:** Step 3 (the audit log) when you say go.
+
+### 2026-11-28: M0 Step 3, the audit log (detection, not prevention)
+- **Built:**
+  - Kiritan keeps a signed, chained record of what she does: AI requests, proposals, code runs, SQL checks.
+  - The key and an anchor live in `%APPDATA%\CODE_HERO\audit-secure\`, which allows only you and SYSTEM.
+  - Any edited, inserted, deleted or cut-off record shows as a **red line in the Today tab**. Recording then pauses, and nothing is "fixed" automatically: you decide, with `audit:reset -- --reason "..."`.
+  - A witness file you commit protects history even against someone with the key.
+- **Tests:**
+  - 229 unit tests: 228 pass, 0 fail, 1 skipped.
+  - 8 window suites, 140 checks: all pass (new: audit).
+  - Real VS Code: 8/8 twice in a row.
+  - Real database: 8/8.
+- **What you can learn from this step:**
+  - **Detection vs prevention:** a signature doesn't stop a change; it makes a change visible.
+  - **What a hash chain proves, and what it doesn't:** someone with the key can re-sign everything, so the witness in Git exists for that case.
+  - **Race conditions:** two programs writing the same file need a lock, and my first design had a gap there.
+  - **Screenshots catch what checks miss:** the warning text was technically correct but unreadable.
+  - **Find the real cause, not the symptom:** "reload VS Code" only hid the stale-tab problem; a fresh folder name per run fixed it.
+- **Next:** commit Step 3 (suggested commits in the report), start Kiritan once (it creates the audit key folder), then Step 4 (the sandbox) when you say go.

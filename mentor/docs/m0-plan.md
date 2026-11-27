@@ -1,6 +1,6 @@
 # M0 "Foundation & Safety": Approved Plan and Implementation Checklist
 
-**Status:** design v2 approved 2026-11-28 with adjustments A–D. **Steps 0 and 2 done; Step 1 done by the learner** (commit `6eab847`). Step 3 waits for the learner's go-ahead.
+**Status:** design v2 approved 2026-11-28 with adjustments A–D. **Steps 0, 2 and 3 done; Step 1 done by the learner** (commit `6eab847`). Step 4 waits for the learner's go-ahead.
 **Rule for every step:** inspect → change the smallest safe thing → run the baseline commands (`docs/m0-baseline.md`) → report exact results → the learner commits.
 
 ## Words used precisely in this plan (and in all M0 docs)
@@ -79,27 +79,73 @@
    - a closed connection settles every waiting call
    - `quit()` waits at most 3 s
    - each suite in the baseline run is wrapped in `timeout`
-9. **The real VS Code suite is blocked by VS Code's own state:** VS Code's TypeScript checker isn't applying `lessons/phase-1-javascript/jsconfig.json` right now (no `print` error at all, and a browser-only hint), so 3 checks can't pass. Recorded as not re-verified (see `m0-baseline.md`). The learner reloads VS Code and reruns it.
+9. **The real VS Code suite was blocked by VS Code's own state:** VS Code's TypeScript checker wasn't applying `lessons/phase-1-javascript/jsconfig.json` (no `print` error at all, and a browser-only hint), so 3 checks couldn't pass. **Resolved:** after a VS Code reload the unchanged test passed 8/8. *The real cause was found in Step 3 (finding 6): the test reused the path of a deleted file whose tab stayed open. Each run now uses a new folder name.*
 
 **Limitations kept (documented, tested where possible):**
 - A password that appears **only** in a plain sentence isn't recognized (a test documents this).
 - The home path can reach the AI inside terminal output or error text. Replacing it would silently change real paths in proposals.
 - Images (screenshots for Look) can't be redacted. They are local-only.
 
-### Step 3: Audit log (detection, not prevention)
-- [ ] `audit.js`: JSON Lines, only `record()` / `verify()`, **HMAC-SHA256** chain (`prev` + `mac`)
-- [ ] **Safe key initialization:** a 32-byte key from `crypto.randomBytes`, created **once** with exclusive create (`wx`) so two processes can't race. If the key file exists but is unreadable or wrong-sized → **don't** silently make a new one (that would hide history): mark the audit **unverifiable** and show it.
-- [ ] **Restrictive Windows ACLs** on the key and the anchor (`%APPDATA%\CODE_HERO\`): `icacls` removes inherited permissions and grants only the current user and SYSTEM. Kiritan **checks** the ACL at startup and warns if it was widened. Limitation: same-user programs can still read them.
-- [ ] **Anchor** (`{segment, seq, mac}`) updated after each record with write-temp-then-rename
-- [ ] **Crash between the log write and the anchor update:** the log may be **one record ahead** of the anchor. Verification accepts exactly that case (anchor = the previous record, and the extra record's chain checks out) and then updates the anchor, recording that it did. Any other mismatch is a failure.
-- [ ] **Never re-anchor automatically after a failed verification.** The anchor stays as it was until the learner explicitly accepts a reset (a recorded `audit.reset` event explaining why).
-- [ ] **Visible failures:** a red line in the Today tab (*"🛡 Audit check FAILED: line 214 was changed"*), a status message at startup, and `npm run audit:verify` exit code 1. Never hidden in a log only.
-- [ ] Rotation at 5 MB (`rotate.close` / `rotate.open`, a MAC-protected manifest with each segment's SHA-256)
-- [ ] Retention: audit 12 months (prune = a `retention.pruned` record + a manifest tombstone, **then** delete); daily `.md` logs 90 days (audited)
-- [ ] Concurrency: an in-process write queue + a cross-process lock file (exclusive create, stale-lock detection, recorded)
-- [ ] Incomplete writes: one write + `fsync` per record; a partial last line is quarantined, the segment is cut back to the last good line, and `chain.repaired` is recorded
-- [ ] Optional external witness: `npm run audit:anchor` writes the head into a Git-tracked file the learner commits
-- [ ] Tests: an edit, insertion or deletion in the middle, a cut-off end, whole-file replacement, a rotation break, an unrecorded prune, a crash between writes, concurrency, a partial line, ACL check
+### Step 3: Audit log (detection, not prevention) ✅ (2026-11-28)
+- [x] `audit.js`: JSON Lines, **HMAC-SHA256** chain (`prev` + `mac`, canonical JSON with sorted keys). Records can only be **appended** (`record()`); there's no edit or delete API. Records hold labels and counts, never contents: details are scrubbed (`privacy.scrubDeep`) and strings are capped at 500 characters.
+- [x] **Safe key initialization:**
+  - a 32-byte key from `crypto.randomBytes`, created once with exclusive create (`wx`); a second process uses the first one's key
+  - an unreadable or wrong-sized key → **unverifiable**, shown, NOT replaced
+  - **stricter than planned:** a *missing* key while a log exists is also unverifiable; a new key only comes from an explicit reset
+- [x] **Restrictive Windows ACLs** on the key folder `%APPDATA%\CODE_HERO\audit-secure\`:
+  - `icacls /inheritance:r` + full control for the current user and SYSTEM, by **SID** (names differ between Windows languages)
+  - on the **folder**, so the key and anchors inherit it: renaming a temp file over the anchor would otherwise drop a file-only ACL on every update. Measured: the folder gets `D:PAI(...SY)(...you)` and the files inside get `ID` entries.
+  - Kiritan **checks** the folder, the key and the anchor at startup and warns in one sentence if they were widened. `npm run audit:acl` fixes it.
+  - Limitation: programs running as you can still read the key; admins can take ownership.
+- [x] **Anchor** `{segment, seq, mac}` + its own `anchorMac`, one per log folder, written temp-then-rename after each record
+- [x] **Crash between the log write and the anchor update:** exactly one record ahead (anchor = the previous record) is accepted, the anchor is updated, and `anchor.advanced` is recorded. Two ahead, or any other mismatch → failure (tested).
+- [x] **Never re-anchors automatically after a failed check.** Recording pauses, and the log and anchor stay byte-for-byte (tested in unit and window tests). `npm run audit:reset -- --reason "..."` keeps the broken files in `audit/broken-<time>/` (and a broken key as `audit.key.broken-<time>`) and starts a new chain with `audit.reset` + the reason.
+- [x] **Visible failures:**
+  - a red line in the Today tab (*"🛡 Audit check FAILED: line 2 of audit-000001.jsonl was changed …"*)
+  - a speech bubble at startup, plus a startup status message. "Ready!" later replaces the status message; the bubble and the red line stay.
+  - `npm run audit:verify` exits 1 (and 2 when it can't check)
+- [x] Rotation at 5 MB: `rotate.close` / `rotate.open`, plus a signed manifest of closed files with each file's SHA-256. A crash mid-rotation is completed at the next write.
+- [x] Retention: audit files are kept 12 months (365 days). A prune writes a `retention.pruned` record, then a manifest tombstone, **then** deletes. *Daily `.md` log retention (90 days) stays in Step 7, where the checklist lists it.*
+- [x] Concurrency: an in-process write queue + a cross-process lock file (exclusive create), with stale-lock detection (owner process gone or over 30 s), recorded as `lock.stale`. **`open()` also runs under the lock** (found while planning the tests, see below).
+- [x] Incomplete writes: one write + `fsync` per record. A partial last line is quarantined (bytes kept in `audit/quarantine/`), cut back, and recorded as `chain.repaired`. A complete record missing only its newline is completed instead.
+- [x] External witness: `npm run audit:anchor` appends the head to `mentor/docs/audit-witness.md` (Git-tracked, the learner commits it). `verify` checks it. A reset adds a visible marker line.
+- [x] Tests (`audit.test.js`, 19 tests), covering:
+  - an edit, an insertion/duplicate and a deletion in the middle, a cut-off end, a deleted log, whole-file replacement
+  - an anchor that was changed or is missing
+  - a crash between writes (one ahead accepted, two ahead failing)
+  - never re-anchoring, and reset (needs a reason, keeps files)
+  - the key (exclusive create; wrong-size and missing keys never replaced)
+  - rotation (a closed file changed, a manifest changed)
+  - an unrecorded prune and a real prune with tombstones
+  - partial lines
+  - two writers (two instances and two real processes)
+  - a stale lock
+  - the witness: catches a key holder's rewrite, and without it that rewrite is honestly undetectable
+  - real Windows ACLs (a widened ACL reported and fixed)
+  - the CLI exit codes
+  - Kiritan's own records (no question text) and the startup announcement
+- [x] Window test `tests/e2e/audit.e2e.mjs`: the Today line; a tampered log is red, recording pauses, and log + anchor are unchanged; a folder that isn't restricted gives a short warning. Screenshots checked.
+
+**What gets recorded:** `kiritan.started/stopped`, `ai.request` (kind, brain, model, hidden secret count, fallback), `proposal.created/refused/accepted/rejected/undone/moved-to-env` (ids and file labels), `code.run` (what ran, file label, result), `sql.check`, plus the log's own events (`anchor.advanced`, `chain.repaired`, `lock.stale`, `rotate.*`, `retention.pruned`, `audit.reset`).
+
+**Found while building Step 3:**
+1. **In Git Bash, `whoami` is a different program** (MSYS's), so the code calls `C:\Windows\System32\whoami.exe` and `icacls.exe` by full path.
+2. **A concurrency bug in my own design:** `open()` repaired, checked and advanced the anchor outside the lock. A second Kiritan starting during a write could have quarantined the other's half-finished line. Now done under the lock (a synchronous variant, at most 5 s).
+3. **A legitimate reset would fail the witness forever** (old lines describe the old chain). Fix: the reset appends a marker line to the witness file, and only lines after the last marker count. Committing it makes the reset visible in Git.
+4. **Screenshots caught an unreadable permissions warning** (a wall of raw account IDs, per file). Now it's one sentence. Then the new length check caught 493 characters, so unknown accounts are counted ("2 other accounts") instead of listed.
+5. **Old tests assumed `logs/` held only files** (the cloud test crashed with `EISDIR`). It now reads every subfolder, including the audit log, and also proves the Groq key never reaches the audit log.
+6. **The real cause of the VS Code suite failures (Step 2, finding 9):**
+   - The test deletes its throwaway `hello.js` at the end, but VS Code keeps that tab open. The deleted file then becomes a loose file with browser settings, with no jsconfig, so there's no `print` error.
+   - Recreating the *same path* in the next run kept those settings. That's why it failed until a reload, passed once after the reload, and failed again.
+   - **Fix:** a new folder name every run (`_e2e-vscode-<id>`). Verified: 8/8 twice in a row with no reload.
+   - The earlier "reload VS Code" advice only treated the symptom.
+7. **Observation for Step 4:** this laptop's Temp folder permissions include Administrators and 2 other local accounts. A folder made under `%TEMP%` inherits them (that's what the window test's "loose" folder showed). The sandbox (Step 4) creates temp folders, so it should restrict them the same way. Nothing on the machine was changed.
+
+**Limitations kept:**
+- A program running as you can read the key and re-sign the whole log. Only history before the last committed witness line is then protected.
+- Deleting everything (logs + key + anchor) looks like a fresh start unless a witness exists.
+- Stale-lock cleanup is best effort.
+- The ACL check stops other accounts, not admins taking ownership.
 
 ### Step 4: Sandbox T1 (prevention against accidents, mitigation, fail closed): built but not switched on yet
 - [ ] `sandbox.js`: a **fresh temp folder per run**; approved files copied **by content** (`lstat` must be a regular file; `realpath` must stay inside the approved source folder; allowed type and size); nothing copied back

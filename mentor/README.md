@@ -250,12 +250,31 @@ All of this is done by code (`privacy.js`), not by the AI:
 
 **Limits (detection by patterns reduces risk, it never removes it):** unknown key formats, a password that appears **only** in a plain sentence, secrets split or encoded (base64), and text in images aren't recognized. Your home path can still reach the AI inside terminal output or error text. Replacing it would silently change real paths in your code, so it's left as is. The real defense is keeping secrets in `.env`.
 
+### 🛡 The audit log: what Kiritan did, tamper-evident (M0)
+Kiritan keeps a signed record of what she does in `mentor/logs/audit/`: AI requests (who answered and how many secrets were hidden, never the question), proposals (created, refused, accepted, rejected, undone, moved to .env), code she ran, SQL checks, start and stop.
+
+**Detection, not prevention.** It doesn't stop anything. It makes changes **visible**:
+- Each record is signed (HMAC-SHA256) and chained to the one before it.
+- The secret key and an "anchor" (the newest record) live in `%APPDATA%\CODE_HERO\audit-secure\`. Kiritan creates that folder the first time she starts, with Windows permissions for you and SYSTEM only.
+- An edited, inserted, deleted or cut-off record, a replaced file, or a removed old file shows up as a **red line in the Today tab** and a message when Kiritan starts.
+
+**After a failed check, nothing is fixed automatically.** Recording pauses and the anchor stays as it was. When you understand what happened, start a new chain on purpose: `npm.cmd --prefix mentor run audit:reset -- --reason "what happened"`. It keeps the broken files in `audit/broken-<time>/` and records your reason.
+
+| Command (PowerShell, from CODE_HERO) | What it does |
+|---|---|
+| `npm.cmd --prefix mentor run audit:verify` | Checks the whole chain. Exit 0 = fine, 1 = FAILED, 2 = can't check (key missing or unreadable). Changes nothing. |
+| `npm.cmd --prefix mentor run audit:anchor` | Adds the newest record to `mentor/docs/audit-witness.md`. **Commit that file.** Even someone with the key can't then rewrite earlier history without `audit:verify` failing. |
+| `npm.cmd --prefix mentor run audit:reset -- --reason "..."` | Only after a failed check: keeps the broken files and starts a new chain. |
+| `npm.cmd --prefix mentor run audit:acl` | Puts the restrictive permissions back if the Today tab says they were widened. |
+
+**Limits:** a program running as **you** can read the key and re-sign everything; permissions stop other Windows accounts, not your own programs. The witness file is the protection against that, for everything before its last line. Files are rotated at 5 MB and kept 12 months; every prune is recorded first and leaves a tombstone.
+
 ## Tests and benchmark (for developers)
 
 | Command | What it does |
 |---|---|
-| `npm test` | 210 automated tests (one real-PostgreSQL test runs only when `MENTOR_TEST_DATABASE_URL` is set), with no Ollama or GPU needed (fake Ollama). They cover the queue, Stop, fact checks, the `print` regression, bridge security, VS Code context, the code reader, **curriculum content (every example and answer is run)**, exercises (reference solutions must pass), the hint ladder, the Teach, Pair and Debug modes, **speech cleanup and the sentence pipeline, spoken commands, the real Windows recognizer**, and **Groq routing, privacy, fallbacks and key safety, plus Code with me**, and **live comments, the planner and build steps, the SQL checker's safety rules, and the Git coach on real temporary repositories**, **secret handling (placeholders in every AI request, blocked proposals, scrubbed logs) and the staged-file scanner** (a fake Groq, so no key or quota is used). |
-| `npm run test:e2e` | Opens the real window: Stop (fake AI), Teach/Pair/Debug plus hints (fake AI), a smoke test (real AI and voice) with CPU, RAM and GPU measured, **voice** (a fake microphone says "teach me loops"; pause, speed and Stop are checked), **cloud** (fake Groq: label, usage, fallback), **code** (fix → diff → Accept → Undo; the lessons rule) and **build** (live comments over the real bridge; plan → PLAN.md → build a step → files on disk; Commit coach). Close Kiritan first. Window tests never use your real Groq key. |
+| `npm test` | 229 automated tests (one real-PostgreSQL test runs only when `MENTOR_TEST_DATABASE_URL` is set), with no Ollama or GPU needed (fake Ollama). They cover the queue, Stop, fact checks, the `print` regression, bridge security, VS Code context, the code reader, **curriculum content (every example and answer is run)**, exercises (reference solutions must pass), the hint ladder, the Teach, Pair and Debug modes, **speech cleanup and the sentence pipeline, spoken commands, the real Windows recognizer**, and **Groq routing, privacy, fallbacks and key safety, plus Code with me**, and **live comments, the planner and build steps, the SQL checker's safety rules, and the Git coach on real temporary repositories**, **secret handling (placeholders in every AI request, blocked proposals, scrubbed logs) and the staged-file scanner**, and **the audit log (every tampering case, crashes, rotation, retention, two writers at once, real Windows permissions, the CLI)** (a fake Groq, so no key or quota is used). |
+| `npm run test:e2e` | Opens the real window: Stop (fake AI), Teach/Pair/Debug plus hints (fake AI), a smoke test (real AI and voice) with CPU, RAM and GPU measured, **voice** (a fake microphone says "teach me loops"; pause, speed and Stop are checked), **cloud** (fake Groq: label, usage, fallback), **code** (fix → diff → Accept → Undo; the lessons rule; a blocked proposal → Move it to .env), **build** (live comments over the real bridge; plan → PLAN.md → build a step → files on disk; Commit coach) and **audit** (the Today line; a tampered log shows red and nothing is re-anchored; widened permissions). Close Kiritan first. Window tests never use your real Groq key. |
 | `node tests/e2e/vscode.e2e.mjs` | Your **real VS Code** with the installed extension: connection, live file, VS Code's problems, the Explain button. It uses its own throwaway copy of the `print` bug, never your `hello.js`. |
 | `npm run bench` | Scores every installed model on 13 real Kiritan tasks. Results go to `bench/results/`. Nothing is downloaded. |
 | `npm run bench -- --runs 3 groq:openai/gpt-oss-120b groq:openai/gpt-oss-20b gemma3:4b` | The same, including Groq models (needs your key; about 39 requests per Groq model from today's free limit) |
@@ -311,6 +330,7 @@ The small local AI is helpful but **not always right**. In testing it caught rea
 | `gitcoach.js` | The Git coach: read-only Git, secret detection, commit messages |
 | `privacy.js` | The one place for finding and hiding secrets: patterns, placeholders for AI requests, redaction for logs, "Move it to .env" |
 | `secret-scan.js`, `scripts/scan-secrets.mjs` | The staged-file secret scan used by `npm run secrets:scan` and `.githooks/pre-commit` |
+| `audit.js`, `scripts/audit.mjs` | The audit log: signed, chained records, the anchor, rotation, retention, the lock, Windows permissions, and the `audit:*` commands |
 | `prompts.js` | The mentor's instructions. Edit these to change how she teaches. |
 | `voicevox.js` | Kiritan's voice: starts the engine and turns text into speech |
 | `speech.js` | How she speaks: cleans text (never code), splits it into sentences, and makes audio sentence by sentence |

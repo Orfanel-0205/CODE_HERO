@@ -74,7 +74,7 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
     - The bridge now has `GET /events` (a long poll for proposals) and `POST /proposal` (the extension reports back). Only the extension edits files when VS Code is connected.
   - **Lesson learned:** writing JS through bash heredocs or `node -e` mangled backslashes (`\\d` → `\d`, `\r\n` → real line breaks) and broke code silently twice. **Write code files with the Write/Edit tools, never shell strings.**
   - Window tests share the Electron window's localStorage (collapsed panel, open rows) with earlier runs, so reset that state at the start of a test.
-  - The VS Code e2e uses its own `_e2e-vscode` copy of the print bug. The learner's real hello.js may already be fixed.
+  - The VS Code e2e uses its own `_e2e-vscode-<id>` copy of the print bug (a new folder each run). The learner's real hello.js may already be fixed.
 - **Phase 4.6 (2026-11-13 → 19), "a senior pair coder": file trees, code, PostgreSQL, live comments, teach the terms:**
   - `live.js` (LiveCommentator): acorn names constructs with TERMS meanings and flags SQL built from strings as SQL injection. It emits "live" events and pushes them to VS Code (end-of-line decorations, setting `kiritan.liveComments`). Only new keys are announced; keys are stable across line moves.
   - `db.js`: the `pg` 8.23.1 checker for `KIRITAN_DATABASE_URL` in mentor/.env (user `kiritan_checker`, database `kiritan_sandbox` on the learner's **PostgreSQL 18**, port 5432, pgAdmin 4 installed). It wraps every check in BEGIN … ROLLBACK, strips BEGIN/COMMIT lines while keeping line numbers, and hides the password.
@@ -92,6 +92,15 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
     - Logs, activity, `errors.log` (`describeCrash`) and `teaching.json` are scrubbed. `teaching.json` keeps exact paths; there's no `~` in AI requests, because it would change real paths in proposals.
     - `ENV_NAME_VALUE` (case-sensitive ALL_CAPS) means env-var **names** aren't secrets.
     - The scanner reads UTF-16 and lists the files it didn't scan.
+  - **Step 3 (audit log, detection not prevention):**
+    - `audit.js`: HMAC-chained JSON Lines in `logs/audit/`; the key + anchors live in `%APPDATA%\CODE_HERO\audit-secure\` (a folder ACL for the user + SYSTEM, by SID, via `C:\Windows\System32\icacls.exe`).
+    - Tests never touch the real key: under `node --test` the secure folder is `<logDir>/.audit-secure` (no ACLs), and window tests get `MENTOR_SECURE_DIR` from `cdp.mjs`.
+    - A failed check pauses recording and NEVER re-anchors; only `npm run audit:reset -- --reason "..."` starts a new chain, and the learner runs it.
+    - Commands: `audit:verify` (0/1/2), `audit:anchor` (witness in `docs/audit-witness.md`, the learner commits it), `audit:acl`.
+    - `core.openAudit()` runs first in `start()`; `shutdown()` flushes.
+    - Record labels and counts only, never questions, code or file contents.
+    - Window suite #8: `tests/e2e/audit.e2e.mjs`.
+    - The VS Code e2e now uses a new `_e2e-vscode-<id>` folder per run. Reusing the path of a deleted file whose tab stayed open made VS Code's TypeScript checker drop the jsconfig, so no `print` error appeared. Step 4 note: `%TEMP%` here inherits access for Administrators + 2 other local accounts, so sandbox temp folders need the same restriction.
   - `privacy.js` (patterns, one-way redaction, one-way AI placeholders, no restoration of real secrets) + `secret-scan.js` / `npm run secrets:scan` / `.githooks/pre-commit`. **Test fixtures must build fake secrets at runtime** (the first-commit dry run found 8 false alarms; fixed with 6-character minimum values and `${` = interpolation).
   - Wording: Node's permission model is a **seat belt, never a security boundary**. Label protections as prevention / detection / mitigation / fail closed. Sandbox-reported test results are never called "verified".
   - **Never execute AI-generated Python** until T3 (AppContainer + Job Object) or other tested OS isolation exists.
