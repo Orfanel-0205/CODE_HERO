@@ -152,7 +152,7 @@ test("hint ladder on a review problem: AI hints are cut down to their level, wha
   hint = teacher.snapshot().problem.hints.at(-1);
   assert.equal(hint.level, 5);
   assert.match(hint.text, /return `Hi \$\{name\}`/);
-  assert.equal(hint.check, "✓ Kiritan's code ran with no errors", "even the solution is checked before you see it");
+  assert.equal(hint.check, "✓ Kiritan's code ran with no errors (reported by the sandboxed run)", "even the solution is checked (in the sandbox) before you see it");
   assert.equal(mentor.readActivity().filter((e) => e.kind === "hint").at(-1).withoutAttempt, true);
 });
 

@@ -26,6 +26,7 @@ import {
   protectMessages, scanSecrets, scrubText, scrubDeep, registerKnownSecrets, forgetKnownSecrets, knownSecretsFromEnv, withArticle,
 } from "./privacy.js";
 import { AuditLog, defaultSecureDir, windowsAcl, WITNESS_FILE } from "./audit.js";
+import { Sandbox, defaultSandboxRoot } from "./sandbox.js";
 import {
   verifyFile, describeEvidence, summarizeEvidence, provedWorking, rawEvidenceText, syntaxCheckCode,
   runSnippet, isLessonFile,
@@ -160,6 +161,7 @@ export function loadConfig(overrides = {}, { file = path.join(MENTOR_DIR, "confi
   }
   if (process.env.MENTOR_OLLAMA_URL) config.ollamaUrl = process.env.MENTOR_OLLAMA_URL;
   if (process.env.MENTOR_GROQ_URL) config.cloud.url = process.env.MENTOR_GROQ_URL; // tests use a fake Groq
+  if (process.env.MENTOR_NODE_PATH) config.verify.nodePath = process.env.MENTOR_NODE_PATH; // the fail-closed window test
   return config;
 }
 
@@ -217,7 +219,7 @@ export class Mentor extends EventEmitter {
    * - logDir: where logs are saved (or set MENTOR_LOG_DIR)
    * - deps: replacements for captureScreen / captureIfCoding / verifyFile
    */
-  constructor({ config, root = ROOT, logDir = process.env.MENTOR_LOG_DIR || LOG_DIR, deps = {}, envFile = defaultEnvFile(), secureDir = null } = {}) {
+  constructor({ config, root = ROOT, logDir = process.env.MENTOR_LOG_DIR || LOG_DIR, deps = {}, envFile = defaultEnvFile(), secureDir = null, sandboxRoot = null } = {}) {
     super();
     this.config = config ?? loadConfig();
     this.config.cloud ??= { ...DEFAULT_CONFIG.cloud };
@@ -246,6 +248,14 @@ export class Mentor extends EventEmitter {
       retentionDays: this.config.audit.retentionDays,
       onError: (err) => this.info(`🛡 Couldn't write to the audit log: ${err.message}`, "warn"),
     });
+    // M0 Step 5: every run of your code, Kiritan's code or tests goes through this sandbox (tier T1: a seat belt,
+    // not a security boundary). Its self-test runs at start; if it fails, nothing is run at all (fail closed).
+    this.sandbox = deps.sandbox ?? new Sandbox({
+      root: sandboxRoot ?? defaultSandboxRoot() ?? path.join(logDir, ".sandbox"),
+      nodePath: this.config.verify.nodePath,
+      acl: process.env.NODE_TEST_CONTEXT ? null : windowsAcl,
+    });
+    this.sandboxStatus = { state: "checking", message: "The sandbox self-test is running." };
     this.localAvailable = true;  // false when Ollama isn't running (Groq can still answer)
     this.usageFile = path.join(logDir, "cloud-usage.json");
     this.root = root;
@@ -461,6 +471,7 @@ export class Mentor extends EventEmitter {
     }
     if (this.cloud) await this.checkCloud();
     if (this.sql) this.checkDatabase(); // in the background: never slows down the start
+    this.sandboxChecking = this.checkSandbox(); // in the background too; a run waits for it if it comes first
     if (watch) {
       this.rememberExistingFiles();
       this.startWatching();
@@ -507,6 +518,22 @@ export class Mentor extends EventEmitter {
       this.info("🐘 kiritan_checker uses the example password from the README. Change it: ALTER ROLE kiritan_checker PASSWORD '...'; in pgAdmin, then update mentor/.env.", "warn");
     }
     return this.dbStatus;
+  }
+
+  /**
+   * M0 Step 5: the sandbox's self-test (14 checks: every forbidden action must be blocked, its own folder writable).
+   * Passed → the Today tab says so (a seat belt, not a security boundary). Failed → it's announced and NOTHING is
+   * run (lesson files, exercise tests, Kiritan's own code, Code-with-me tests) until it passes.
+   */
+  async checkSandbox() {
+    const result = await this.sandbox.selfTest();
+    this.sandboxStatus = result.ok
+      ? { state: "ok", message: "self-test passed", node: result.node }
+      : { state: "unavailable", message: result.reason };
+    this.emit("sandbox-status", this.sandboxStatus);
+    this.audit.record("sandbox.selftest", { ok: result.ok, node: result.node ?? null, failed: (result.checks ?? []).filter((c) => !c.ok).map((c) => c.name) });
+    if (!result.ok) this.info(`🔒 The sandbox is unavailable, so Kiritan won't run any code (lesson files, tests, her own suggestions): ${result.reason}`, "warn");
+    return this.sandboxStatus;
   }
 
   /**
@@ -568,6 +595,9 @@ export class Mentor extends EventEmitter {
     for (const watcher of this.watchers.values()) watcher.close();
     this.watchers.clear();
     forgetKnownSecrets(this.knownSecrets);
+    // Sandboxed processes end (Stop cancelled their jobs) before their folders are deleted: on Windows a folder
+    // can't be deleted while a process still uses it.
+    await Promise.race([Promise.allSettled([this.sandboxChecking, this.sandbox.idle()]), new Promise((r) => setTimeout(r, 5000).unref())]);
     this.audit.record("kiritan.stopped", {});
     await this.audit.flush(); // every queued record is on disk before Kiritan exits
     // Free your GPU right away instead of waiting for the model to time out.
@@ -1145,8 +1175,8 @@ export class Mentor extends EventEmitter {
   async testsFor(file, code, signal) {
     const exercise = findExercise(file);
     if (!exercise) return null;
-    const result = await runExerciseTests(exercise, { content: code, signal, nodePath: this.config.verify.nodePath });
-    this.audit.record("code.run", { what: "exercise tests", file: this.label(file), ran: result.ran, passed: result.passed ?? 0, total: result.total ?? 0 });
+    const result = await runExerciseTests(exercise, { content: code, signal, sandbox: this.sandbox });
+    this.audit.record("code.run", { what: "exercise tests", file: this.label(file), sandboxed: Boolean(result.sandboxed), ran: result.ran, passed: result.passed ?? 0, total: result.total ?? 0, denials: result.denials ?? [] });
     return { exercise, result };
   }
 
@@ -1199,13 +1229,15 @@ export class Mentor extends EventEmitter {
         nodePath: this.config.verify.nodePath,
         signal,
         content,
+        sandbox: this.sandbox,
       });
     } catch (err) {
       if (signal?.aborted || ai.isAbortError(err)) throw err;
       evidence = { checked: false, syntax: null, run: null, note: `The automatic check failed: ${err.message}` };
     }
     evidence.file = this.label(file);
-    if (evidence.run) this.audit.record("code.run", { what: "lesson file", file: evidence.file, unsaved: Boolean(evidence.unsaved), ok: evidence.run.ok, timedOut: evidence.run.timedOut });
+    if (evidence.run) this.audit.record("code.run", { what: "lesson file", file: evidence.file, sandboxed: Boolean(evidence.run.sandboxed), unsaved: Boolean(evidence.unsaved), ok: evidence.run.ok, timedOut: evidence.run.timedOut, denials: evidence.run.denials ?? [] });
+    else if (evidence.notRun) this.audit.record("code.not-run", { what: "lesson file", file: evidence.file, reason: evidence.note });
     return evidence;
   }
 
@@ -1664,12 +1696,14 @@ export class Mentor extends EventEmitter {
     if (!file || !this.config.verify.runLessonFiles || !isLessonFile(file, this.root)) {
       return { ok: true, label: "✓ Syntax checked (not run)" };
     }
-    const run = await runSnippet(code, options);
-    if (run.ran) this.audit.record("code.run", { what: "Kiritan's suggested code", file: this.label(file), ok: run.ok, timedOut: run.timedOut });
+    const run = await runSnippet(code, { ...options, sandbox: this.sandbox });
+    if (run.ran) this.audit.record("code.run", { what: "Kiritan's suggested code", file: this.label(file), sandboxed: true, ok: run.ok, timedOut: run.timedOut, denials: run.denials ?? [] });
     if (!run.ran) return { ok: true, label: `✓ Syntax checked (not run: ${run.reason})` };
+    // M0 Step 5: anything the sandbox blocked fails the check; every run result says where it comes from.
+    if (run.denials?.length) return { ok: false, label: `⚠ blocked: ${run.denials.join("; ")}. Don't trust Kiritan's code.`, output: run.output };
     if (run.timedOut) return { ok: false, label: "⚠ Kiritan's code didn't finish within the time limit, so don't trust it.", output: run.output };
     if (!run.ok) return { ok: false, label: `⚠ Kiritan's code crashed when run (${run.error}), so don't trust it.`, output: run.output };
-    return { ok: true, label: "✓ Kiritan's code ran with no errors", output: run.output };
+    return { ok: true, label: "✓ Kiritan's code ran with no errors (reported by the sandboxed run)", output: run.output };
   }
 
   // Keeps only one AI model in memory at a time, so your laptop stays fast.

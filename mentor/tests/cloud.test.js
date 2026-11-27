@@ -75,7 +75,10 @@ test("the key: read from .env only, placeholder ignored, never put in process.en
   // Any program Kiritan starts (your lesson file, exercise tests) inherits process.env, so it can't see the key.
   const seen = execFileSync(process.execPath, ["-e", 'console.log(process.env.GROQ_API_KEY ?? "no key here")']).toString();
   assert.match(seen, /no key here/, "code Kiritan runs can't read the key");
-  assert.equal((await runSnippet("console.log(1)", { timeoutMs: 5000 })).ran, true);
+  assert.equal((await runSnippet("console.log(1)", { timeoutMs: 5000, sandbox: mentor.sandbox })).ran, true);
+  // M0 Step 5: code really runs in the sandbox, whose environment is built from scratch: no key there either.
+  const inSandbox = await mentor.sandbox.run({ files: [{ path: "k.js", content: 'console.log(process.env.GROQ_API_KEY ?? "no key in the sandbox")' }], args: ["k.js"] });
+  assert.equal(inSandbox.output, "no key in the sandbox");
 });
 
 test("questions and reviews go to Groq; its answer streams, is labeled, and today's usage is counted", async (t) => {

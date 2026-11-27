@@ -89,6 +89,7 @@ const handlers = {
   "git-coach": renderGit,
   "db-status": renderDb,
   "audit-status": renderAudit,
+  "sandbox-status": renderSandbox,
   "job-reset": ({ model }) => { // Groq failed halfway, so the local model starts the answer again
     ui.streaming = "";
     $("review-body").textContent = "…";
@@ -142,6 +143,7 @@ async function init() {
   if (data.plan) renderPlan(data.plan);
   renderDb(data.db);
   renderAudit(data.audit);
+  renderSandbox(data.sandbox);
   ui.speechSpeed = data.speechSpeed ?? 1;
   updateSpeechControls();
   if (data.voiceInput) setVoiceInput(data.voiceInput);
@@ -223,9 +225,10 @@ function startJob(job) {
 // What really happened when Kiritan ran your code (facts, not AI).
 function showEvidence({ status, headline }) {
   const box = $("evidence");
-  const icon = status === "ok" ? "✓" : status === "error" ? "✖" : status === "timeout" ? "⏱" : "·";
+  // "blocked" (M0 Step 5): the sandbox stopped something the code tried, like writing outside its folder.
+  const icon = status === "ok" ? "✓" : status === "error" ? "✖" : status === "timeout" ? "⏱" : status === "blocked" ? "⚠" : "·";
   box.textContent = `${icon} ${headline}`;
-  box.className = `evidence ${status === "ok" ? "ok" : status === "error" || status === "timeout" ? "error" : "neutral"}`;
+  box.className = `evidence ${status === "ok" ? "ok" : ["error", "timeout", "blocked"].includes(status) ? "error" : "neutral"}`;
 }
 
 function addToken(piece) {
@@ -595,6 +598,21 @@ function renderDb(status) {
     ? `🐘 SQL checks: ${status.text}. Every migration runs in a test transaction (then it's undone) before you see it.`
     : status.configured ? `🐘 SQL checks are off: ${status.text}` : "🐘 SQL checks: not set up yet (README → PostgreSQL).";
   box.classList.remove("hidden");
+}
+
+// M0 Step 5: the sandbox's self-test. Failing is red and visible: then NO code runs at all (fail closed).
+function renderSandbox(status) {
+  const box = $("sandbox-status");
+  if (!status) return;
+  const bad = status.state === "unavailable";
+  box.textContent = status.state === "ok"
+    ? "🔒 Sandbox: self-test passed (seat belt, not a security boundary). Your lesson files, tests and Kiritan's own code run only inside it."
+    : bad
+      ? `🔒 Sandbox unavailable, so Kiritan won't run any code: ${status.message}`
+      : "🔒 Sandbox: self-test running…";
+  box.classList.toggle("bad", bad);
+  box.classList.remove("hidden");
+  if (bad) showBubble("🔒 The sandbox self-test failed, so I won't run any code. Look at the Today tab.", 12000);
 }
 
 // M0 Step 3: the audit log's check at startup. A failure is red and stays visible; it's never only in a log file.
@@ -1501,7 +1519,7 @@ function renderTests({ file, title, result }) {
   const allPass = result.ran && result.failed === 0;
   panel.className = `tests-panel ${allPass ? "allpass" : "fails"}`;
   const details = h("details", { open: !allPass },
-    h("summary", {}, result.ran ? `🧪 ${title}: ${result.passed}/${result.total} tests passing${result.unsaved ? " (unsaved changes)" : ""}` : `🧪 Tests couldn't run: ${result.error}`));
+    h("summary", {}, result.ran ? `🧪 ${title}: ${result.passed}/${result.total} tests passing${result.unsaved ? " (unsaved changes)" : ""}${result.sandboxed ? " · reported by the sandboxed run" : ""}` : `🧪 Tests couldn't run: ${result.error}`));
   for (const t of result.tests ?? []) {
     details.append(h("div", { class: `test-row ${t.ok ? "ok" : "bad"}` }, `${t.ok ? "✓" : "✗"} ${t.name}`, t.ok ? null : h("span", { class: "msg" }, t.message)));
   }

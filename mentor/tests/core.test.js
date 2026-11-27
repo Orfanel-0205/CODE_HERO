@@ -117,7 +117,7 @@ test("regression 2026-11-10: the real 'print is not defined' error reaches the A
   assert.match(prompt, /ReferenceError: print is not defined/, "the AI was given the real error");
   const job = done().at(-1);
   assert.equal(job.evidence.status, "error");
-  assert.equal(job.evidence.headline, "ReferenceError: print is not defined");
+  assert.equal(job.evidence.headline, "ReferenceError: print is not defined · reported by the sandboxed run", "M0 Step 5: run results say where they come from");
   assert.doesNotMatch(job.answer, /TypeError/, "no invented error");
   assert.doesNotMatch(job.answer, /fixed/i, "no unchecked 'fixed' claim");
   assert.doesNotMatch(job.summary, /fixed|great job/i, "she doesn't SAY it's fixed either");

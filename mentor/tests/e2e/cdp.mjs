@@ -17,7 +17,8 @@ export async function launchApp({ env = {}, args = [], port = 9240 } = {}) {
   const logDir = fs.mkdtempSync(path.join(os.tmpdir(), "kiritan-e2e-logs-"));
   // MENTOR_ENV_FILE="" means "no Groq key": window tests never use your real key or quota unless a test asks.
   // MENTOR_SECURE_DIR: window tests get their own audit key and anchor, never your real ones (M0 Step 3).
-  const childEnv = { ...process.env, MENTOR_LOG_DIR: logDir, MENTOR_ENV_FILE: "", MENTOR_SECURE_DIR: path.join(logDir, "secure"), ...env };
+  // MENTOR_SANDBOX_DIR: window tests get their own sandbox folder too (M0 Step 5).
+  const childEnv = { ...process.env, MENTOR_LOG_DIR: logDir, MENTOR_ENV_FILE: "", MENTOR_SECURE_DIR: path.join(logDir, "secure"), MENTOR_SANDBOX_DIR: path.join(logDir, "sandbox"), ...env };
   delete childEnv.ELECTRON_RUN_AS_NODE; // VS Code sets this, and it stops Electron from opening a window
   const app = spawn(path.join(MENTOR, "node_modules", "electron", "dist", "electron.exe"),
     [MENTOR, `--remote-debugging-port=${port}`, ...args], { env: childEnv, stdio: "ignore" });

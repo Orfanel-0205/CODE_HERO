@@ -173,7 +173,7 @@ test("'Review this file' checks the UNSAVED editor content; 'Full review' gives 
   const hello = write("lessons/01-hello/hello.js", 'console.log("saved");\n');
   await call(bridge, { route: "/command", body: { command: "review", file: hello, content: HELLO_WITH_PRINT } });
   await waitFor(() => done().length === 1, 5000, "the review");
-  assert.equal(done()[0].evidence.headline, "ReferenceError: print is not defined · unsaved changes");
+  assert.equal(done()[0].evidence.headline, "ReferenceError: print is not defined · unsaved changes · reported by the sandboxed run");
   assert.equal(done()[0].reviewMode, "learning");
 
   fake.respond = () => "### A. Your current code\nPrints.\n### B. Review\n- [Optional] ok\n### C. Senior engineer's implementation\n```js\nconsole.log(\"Hello\");\n```\n### D. Explanation of changes\n-\n### E. Alternative approaches\nNot needed here.\n### F. Practical exercise\nNone.\nSAY: Done.";

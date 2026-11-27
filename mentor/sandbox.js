@@ -383,15 +383,32 @@ export class Sandbox {
     });
   }
 
-  /** Runs the self-test once (cached). { ok, reason, node, checks: [{ name, expect, got, ok }] }. */
-  async selfTest({ force = false } = {}) {
-    if (this.selfTestResult && !force) return this.selfTestResult;
-    try {
-      this.selfTestResult = await this.runSelfTest();
-    } catch (err) {
-      this.selfTestResult = { ok: false, reason: `the self-test itself failed (${err.message})`, checks: [] };
-    }
-    return this.selfTestResult;
+  /**
+   * Runs the self-test once (cached). { ok, reason, node, checks: [{ name, expect, got, ok }] }.
+   * Callers that arrive while it's running share the same test (Step 5: Kiritan starts it in the background).
+   */
+  selfTest({ force = false } = {}) {
+    if (this.selfTestPromise && !force) return this.selfTestPromise;
+    this.selfTestPromise = this.track(this.runSelfTest().catch((err) => ({ ok: false, reason: `the self-test itself failed (${err.message})`, checks: [] })))
+      .then((result) => {
+        this.selfTestResult = result;
+        return result;
+      });
+    return this.selfTestPromise;
+  }
+
+  /** Remembers a running sandbox process, so idle() can wait for it. */
+  track(promise) {
+    this.active ??= new Set();
+    this.active.add(promise);
+    const done = () => this.active.delete(promise);
+    promise.then(done, done);
+    return promise;
+  }
+
+  /** Resolves when no sandbox process is running (Kiritan's shutdown waits, so run folders can be deleted). */
+  async idle() {
+    while (this.active?.size) await Promise.allSettled([...this.active]);
   }
 
   async runSelfTest() {
@@ -439,7 +456,11 @@ export class Sandbox {
    * or { ran: false, refused: true, reason } when a file broke a copy rule. Results are REPORTED BY THE
    * SANDBOXED RUN: code in the run could have printed anything (it is never called "verified").
    */
-  async run({ files = [], args, cwd = ".", env = {}, timeoutMs = 5000, signal, kitFiles = [] } = {}) {
+  run(options = {}) {
+    return this.track(this.runTracked(options));
+  }
+
+  async runTracked({ files = [], args, cwd = ".", env = {}, timeoutMs = 5000, signal, kitFiles = [] } = {}) {
     const test = await this.selfTest();
     if (!test.ok) return { ran: false, failClosed: true, reason: `The sandbox is unavailable, so nothing was run: ${test.reason}` };
     const run = this.newRun();

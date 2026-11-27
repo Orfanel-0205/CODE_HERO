@@ -171,8 +171,8 @@ export class CoWorker {
       try { for (const mistake of analyzeCode(code).mistakes) problems.push(`line ${mistake.line}: ${mistake.message}`); } catch { /* unparsable: the syntax check will say */ }
     }
     const exercise = findExercise(file);
-    const testsBefore = exercise ? await runExerciseTests(exercise, { content: code, signal, nodePath: m.config.verify.nodePath }) : null;
-    if (testsBefore) m.audit?.record("code.run", { what: "exercise tests (before writing)", file: label, ran: testsBefore.ran, passed: testsBefore.passed ?? 0, total: testsBefore.total ?? 0 });
+    const testsBefore = exercise ? await runExerciseTests(exercise, { content: code, signal, sandbox: m.sandbox }) : null;
+    if (testsBefore) m.audit?.record("code.run", { what: "exercise tests (before writing)", file: label, sandboxed: Boolean(testsBefore.sandboxed), ran: testsBefore.ran, passed: testsBefore.passed ?? 0, total: testsBefore.total ?? 0, denials: testsBefore.denials ?? [] });
     const testFileLabel = kind === "tests" ? m.label(path.join(path.dirname(file), `${path.basename(file, ext)}.test${ext || ".js"}`)) : "";
     const messages = prompts.codeTaskMessages({
       kind, instruction, fileLabel: label, codeLanguage: language, code,
@@ -414,25 +414,33 @@ export class CoWorker {
       const fileMap = this.folderFiles(folder);
       for (const f of files) fileMap[path.relative(folder, f.path).split(path.sep).join("/")] = f.after;
       const testRel = path.relative(folder, tests[0].path).split(path.sep).join("/");
-      const run = await runNodeTests(fileMap, testRel, { nodePath: options.nodePath, timeoutMs: 15000, signal });
-      m.audit?.record("code.run", { what: "new tests in a temporary copy", file: tests[0].label, passed: run.passed, failed: run.failed, timedOut: run.timedOut });
+      const run = await runNodeTests(fileMap, testRel, { timeoutMs: 15000, signal, sandbox: m.sandbox });
+      m.audit?.record("code.run", { what: "new tests (sandbox)", file: tests[0].label, sandboxed: Boolean(run.sandboxed), passed: run.passed, failed: run.failed, timedOut: run.timedOut, denials: run.denials ?? [] });
+      if (run.notRun) return [...checks, { ok: false, label: `⚠ The new tests weren't run: ${run.output}` }];
+      // M0 Step 5: a proposal whose code tries something the sandbox blocks fails its checks.
+      if (run.denials?.length) return [...checks, { ok: false, label: `⚠ blocked: ${run.denials.join("; ")}. Don't accept it.`, output: run.output }];
       if (run.timedOut) return [...checks, { ok: false, label: "⚠ The new tests didn't finish within 15 s.", output: run.output }];
       if (!run.passed && !run.failed) return [...checks, { ok: false, label: "⚠ The new tests didn't run (no test results).", output: run.output }];
+      // Adjustment A: tests the AI wrote never PROVE the code works (they run in the same process as the code,
+      // which could print anything). They're reported by the sandboxed run, and that's all they are.
       return [...checks, run.failed
-        ? { ok: true, label: `✓ Ran the new tests in a copy of your folder: ${run.passed} passing, ${run.failed} failing. A failing test means either your code has a bug or the test is wrong. Check which!`, output: run.output }
-        : { ok: true, proves: true, label: `✓ Ran the new tests in a copy of your folder: all ${run.passed} pass.`, output: run.output }];
+        ? { ok: true, label: `✓ Ran the new tests in the sandbox: ${run.passed} passing, ${run.failed} failing (reported by the sandboxed run). A failing test means either your code has a bug or the test is wrong. Check which!`, output: run.output }
+        : { ok: true, proves: false, label: `✓ Ran the new tests in the sandbox: all ${run.passed} pass (reported by the sandboxed run; tests the AI wrote can't prove the code works).`, output: run.output }];
     }
     if (main && exercise) {
-      const after = await runExerciseTests(exercise, { content: main.after, signal, nodePath: options.nodePath });
-      m.audit?.record("code.run", { what: "exercise tests (proposed code)", file: main.label, ran: after.ran, passed: after.passed ?? 0, total: after.total ?? 0 });
+      const after = await runExerciseTests(exercise, { content: main.after, signal, sandbox: m.sandbox });
+      m.audit?.record("code.run", { what: "exercise tests (proposed code)", file: main.label, sandboxed: Boolean(after.sandboxed), ran: after.ran, passed: after.passed ?? 0, total: after.total ?? 0, denials: after.denials ?? [] });
       const was = testsBefore?.ran ? `${testsBefore.passed}/${testsBefore.total}` : "?";
+      if (after.denials?.length) return [...checks, { ok: false, label: `⚠ blocked: ${after.denials.join("; ")}. Don't accept it.` }];
       if (!after.ran) return [...checks, { ok: false, label: `⚠ The lesson's tests couldn't run: ${after.error}` }];
       const worse = testsBefore?.ran && after.passed < testsBefore.passed;
-      return [...checks, { ok: !worse, proves: testsProveIt(after), label: `${worse ? "⚠" : "✓"} Lesson tests: ${was} → ${after.passed}/${after.total} passing${worse ? ". That's worse, so don't accept it." : ""}` }];
+      // The lesson's own (hand-written) tests may prove it works; the label still says where the result comes from.
+      return [...checks, { ok: !worse, proves: testsProveIt(after), label: `${worse ? "⚠" : "✓"} Lesson tests: ${was} → ${after.passed}/${after.total} passing (reported by the sandboxed run)${worse ? ". That's worse, so don't accept it." : ""}` }];
     }
     if (main && /\.(c|m)?js$/i.test(file)) {
-      const result = await m.checkSuggestedCode(main.after, file, signal); // runs it for lesson files
-      return [...checks, { ok: result.ok, proves: result.ok && /ran with no errors/.test(result.label), label: result.label, output: result.output }];
+      const result = await m.checkSuggestedCode(main.after, file, signal); // runs it (in the sandbox) for lesson files
+      // Adjustment A: AI code that runs without crashing isn't PROVEN to work.
+      return [...checks, { ok: result.ok, proves: false, label: result.label, output: result.output }];
     }
     if (files.some((f) => /\.(c|m)?js$/i.test(f.path))) return [...checks, { ok: true, label: "✓ Syntax checked (not run)" }];
     if (hasOther || files.some((f) => /\.json$/i.test(f.path))) return files.some((f) => /\.json$/i.test(f.path)) ? [{ ok: true, label: "✓ JSON is valid" }] : [];
