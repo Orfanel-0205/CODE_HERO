@@ -8,7 +8,13 @@ if (!result.ok) {
   console.error(`Kiritan secret scan: ${result.error}`);
   process.exit(2);
 }
-console.log(`Kiritan secret scan: ${result.files} staged file${result.files === 1 ? "" : "s"} checked.`);
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+console.log(`Kiritan secret scan: ${plural(result.files, "staged file")}, ${result.scanned} scanned.`);
+if (result.notScanned.length) {
+  // Never counted as "checked": the scan couldn't read them, so look at them yourself.
+  console.log(`· ${plural(result.notScanned.length, "file")} NOT scanned (check them yourself):`);
+  for (const f of result.notScanned) console.log(`    ${f.file}  (${f.reason})`);
+}
 if (!result.findings.length) {
   console.log("✓ No secrets found in the staged files.");
   process.exit(0);

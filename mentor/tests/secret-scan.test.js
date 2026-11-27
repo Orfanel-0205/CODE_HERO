@@ -82,11 +82,35 @@ test("it checks the STAGED version: a fix on disk that wasn't `git add`-ed again
   assert.equal((await scanStaged({ cwd: dir })).findings.length, 0, "unstaged changes aren't part of the commit");
 });
 
-test("binary files are skipped (no false alarms from images)", async (t) => {
+test("binary files are skipped (no false alarms from images), but LISTED as not scanned instead of counted as checked", async (t) => {
   const dir = repo(t);
   fs.writeFileSync(path.join(dir, "logo.png"), Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0]), Buffer.from(FAKE_KEY)]));
+  fs.writeFileSync(path.join(dir, "app.js"), "const a = 1;\n");
   git(dir, "add", ".");
-  assert.deepEqual((await scanStaged({ cwd: dir })).findings, []);
+  const result = await scanStaged({ cwd: dir });
+  assert.deepEqual(result.findings, []);
+  assert.deepEqual([result.files, result.scanned, result.notScanned], [2, 1, [{ file: "logo.png", reason: "binary" }]]);
+  const r = cli(dir);
+  assert.equal(r.code, 0, "an image alone doesn't stop the commit");
+  assert.match(r.out, /2 staged files, 1 scanned/);
+  assert.match(r.out, /1 file NOT scanned \(check them yourself\):\n {4}logo\.png {2}\(binary\)/);
+});
+
+test("regression (after the first commit, 2026-11-28): secrets in UTF-16 files are found (PowerShell 5.1's > writes UTF-16)", async (t) => {
+  const dir = repo(t);
+  const line = `GROQ_KEY_BACKUP = "${FAKE_KEY}"\r\n`;
+  const le = Buffer.from(line, "utf16le");
+  fs.writeFileSync(path.join(dir, "le-bom.txt"), Buffer.concat([Buffer.from([0xff, 0xfe]), le]));
+  fs.writeFileSync(path.join(dir, "be-bom.txt"), Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(le).swap16()]));
+  fs.writeFileSync(path.join(dir, "le-no-bom.txt"), le);
+  fs.writeFileSync(path.join(dir, "utf8-bom.txt"), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(line)]));
+  git(dir, "add", ".");
+  const result = await scanStaged({ cwd: dir });
+  assert.deepEqual(result.findings.map((f) => `${f.file}:${f.line}`).sort(), ["be-bom.txt:1", "le-bom.txt:1", "le-no-bom.txt:1", "utf8-bom.txt:1"]);
+  assert.deepEqual([result.scanned, result.notScanned], [4, []]);
+  const r = cli(dir);
+  assert.equal(r.code, 1);
+  assert.ok(!r.out.includes(FAKE_KEY), "the value is never printed");
 });
 
 test("the pre-commit hook really STOPS a commit with a secret, and allows it once fixed", async (t) => {
