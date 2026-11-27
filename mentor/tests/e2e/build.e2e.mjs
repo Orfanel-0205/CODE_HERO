@@ -124,7 +124,10 @@ try {
   await app.quit();
 
   // ---- 2. Plan a project (second launch, no bridge) ----
-  app = await launchApp({ env: { MENTOR_OLLAMA_URL: ollama.url, MENTOR_GROQ_URL: groq.url, MENTOR_ENV_FILE: envFile, MENTOR_NO_BRIDGE: "1" }, port: 9251 });
+  // CODE_HERO itself is a Git repository since M0 Step 1, and projects/ is inside it. Git must stop looking
+  // upward at projects/, so the test project really is "a fresh project with no repository yet"
+  // (without this, the Commit coach correctly found CODE_HERO's repo and the uncommitted work in it).
+  app = await launchApp({ env: { MENTOR_OLLAMA_URL: ollama.url, MENTOR_GROQ_URL: groq.url, MENTOR_ENV_FILE: envFile, MENTOR_NO_BRIDGE: "1", GIT_CEILING_DIRECTORIES: path.join(ROOT, "projects") }, port: 9251 });
   evaluate = app.evaluate;
   waitFor = app.waitFor;
   await waitFor("ready again", `/Ready!/.test(document.getElementById("status").textContent)`, 30000);

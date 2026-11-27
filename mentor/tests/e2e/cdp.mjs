@@ -49,6 +49,12 @@ export async function launchApp({ env = {}, args = [], port = 9240 } = {}) {
     }
     if (data.method === "Runtime.exceptionThrown") pageErrors.push(data.params.exceptionDetails.exception?.description ?? data.params.exceptionDetails.text);
   };
+  // If the window closes while a call is waiting for its answer, that answer never comes. Settle every waiting
+  // call as "closed" so nothing waits forever (found 2026-11-28: the build suite hung 25 minutes in quit()).
+  ws.onclose = () => {
+    for (const settle of pending.values()) settle({ closed: true });
+    pending.clear();
+  };
   const cdp = (method, params = {}) => new Promise((resolve) => {
     const n = id++;
     pending.set(n, resolve);
@@ -58,6 +64,7 @@ export async function launchApp({ env = {}, args = [], port = 9240 } = {}) {
 
   const evaluate = async (expression) => {
     const r = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+    if (r.closed) throw new Error("The connection to the Kiritan window closed");
     if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description ?? "evaluate failed");
     return r.result?.result?.value;
   };
@@ -81,7 +88,8 @@ export async function launchApp({ env = {}, args = [], port = 9240 } = {}) {
     fs.writeFileSync(file, Buffer.from(r.result.data, "base64"));
   };
   const quit = async () => {
-    await evaluate("window.mentor.quit()").catch(() => {});
+    // The app closing IS the expected result, so its answer may never arrive: wait at most 3 s for it.
+    await Promise.race([evaluate("window.mentor.quit()").catch(() => {}), sleep(3000)]);
     for (let i = 0; i < 40 && !exited; i++) await sleep(250);
     if (!exited) app.kill();
     fs.rmSync(logDir, { recursive: true, force: true });
