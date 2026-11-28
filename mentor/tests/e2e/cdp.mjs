@@ -2,6 +2,7 @@
 // Used by the end-to-end tests. Nothing here is part of the app itself.
 
 import { spawn, execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -18,7 +19,12 @@ export async function launchApp({ env = {}, args = [], port = 9240 } = {}) {
   // MENTOR_ENV_FILE="" means "no Groq key": window tests never use your real key or quota unless a test asks.
   // MENTOR_SECURE_DIR: window tests get their own audit key and anchor, never your real ones (M0 Step 3).
   // MENTOR_SANDBOX_DIR: window tests get their own sandbox folder too (M0 Step 5).
-  const childEnv = { ...process.env, MENTOR_LOG_DIR: logDir, MENTOR_ENV_FILE: "", MENTOR_SECURE_DIR: path.join(logDir, "secure"), MENTOR_SANDBOX_DIR: path.join(logDir, "sandbox"), ...env };
+  // MENTOR_WINDOW_FILE + MENTOR_SESSION_DATA_DIR: their own window size and web storage (localStorage), so your
+  // personal window settings never change a result and are never overwritten (M1 Step 0, finding 5).
+  const childEnv = {
+    ...process.env, MENTOR_LOG_DIR: logDir, MENTOR_ENV_FILE: "", MENTOR_SECURE_DIR: path.join(logDir, "secure"), MENTOR_SANDBOX_DIR: path.join(logDir, "sandbox"),
+    MENTOR_WINDOW_FILE: path.join(logDir, "window.json"), MENTOR_SESSION_DATA_DIR: path.join(logDir, "session"), ...env,
+  };
   delete childEnv.ELECTRON_RUN_AS_NODE; // VS Code sets this, and it stops Electron from opening a window
   const app = spawn(path.join(MENTOR, "node_modules", "electron", "dist", "electron.exe"),
     [MENTOR, `--remote-debugging-port=${port}`, ...args], { env: childEnv, stdio: "ignore" });
@@ -94,7 +100,12 @@ export async function launchApp({ env = {}, args = [], port = 9240 } = {}) {
     await Promise.race([evaluate("window.mentor.quit()").catch(() => {}), sleep(3000)]);
     for (let i = 0; i < 40 && !exited; i++) await sleep(250);
     if (!exited) app.kill();
-    fs.rmSync(logDir, { recursive: true, force: true });
+    // The web storage lives in logDir now, and Electron's helper processes may hold its files for a moment after exit.
+    try {
+      fs.rmSync(logDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (err) {
+      console.log(`  (note: couldn't delete the test's temp folder ${logDir}: ${err.code ?? err.message})`);
+    }
     return exited;
   };
   return { app, evaluate, waitFor, screenshot, quit, pageErrors, logDir, isExited: () => exited };
@@ -116,6 +127,27 @@ export const RECORD_SPEECH = `(() => {
   handlers["speak-start"] = (d) => { window.__speeches.push(d.text); windowsVoice(d); };
   return true;
 })()`;
+
+// A fingerprint of YOUR window settings: the saved size and place (mentor/cache/window.json) and the window's web
+// storage (localStorage: the collapsed panel, the open Code row) in Electron's folder for this app. Window tests must
+// never change them (M1 Step 0, finding 5): compare the fingerprint before and after a run.
+export function personalWindowState() {
+  const appName = JSON.parse(fs.readFileSync(path.join(MENTOR, "package.json"), "utf8")).name;
+  const places = [path.join(MENTOR, "cache", "window.json"), path.join(process.env.APPDATA ?? "", appName, "Local Storage")];
+  const hash = crypto.createHash("sha256");
+  const add = (p) => {
+    let stat;
+    try { stat = fs.statSync(p); } catch { hash.update(`${p}: absent\n`); return; }
+    if (stat.isDirectory()) {
+      for (const name of fs.readdirSync(p).sort()) add(path.join(p, name));
+      return;
+    }
+    hash.update(`${p}: ${stat.size}\n`);
+    hash.update(fs.readFileSync(p));
+  };
+  places.forEach(add);
+  return hash.digest("hex");
+}
 
 export function check(condition, message) {
   if (!condition) throw new Error(`FAILED: ${message}`);

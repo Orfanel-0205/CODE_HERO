@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { launchApp, check, ROOT, MENTOR } from "./cdp.mjs";
+import { launchApp, check, personalWindowState, ROOT, MENTOR } from "./cdp.mjs";
 import { startFakeOllama } from "../helpers/fake-ollama.js";
 import { startFakeGroq, FAKE_KEY } from "../helpers/fake-groq.js";
 
@@ -38,6 +38,7 @@ groq.respond = (body) => {
   }
   return `PLAN: add used minus, so I changed it to plus.\nFILE: projects/_e2e-code/math.js\n\`\`\`js\n${FIXED}\`\`\`\nSAY: add adds now.`;
 };
+const personalBefore = personalWindowState(); // your window settings, to prove the run never touches them
 const app = await launchApp({
   env: { MENTOR_OLLAMA_URL: ollama.url, MENTOR_GROQ_URL: groq.url, MENTOR_ENV_FILE: envFile, MENTOR_NO_BRIDGE: "1" },
   port: 9249,
@@ -50,8 +51,13 @@ let failed = false;
 try {
   console.log("Code e2e (Phase 4.5: Code with me in the window; fake Groq, fake Ollama, no VS Code)");
   await waitFor("ready", `/Ready!/.test(document.getElementById("status").textContent)`, 30000);
-  // The window remembers "collapsed" between runs: start every test with the panel open,
-  // and record anything that collapses it during the test (with where it came from).
+  // M1 Step 0, finding 5: the test window uses its own window file and web storage, never your saved settings.
+  // (460 is the default width; Windows adds a few pixels of invisible border, so this laptop reports 464.)
+  const fresh = await evaluate(`({ width: window.outerWidth, collapsed: localStorage.getItem("collapsed"), codeRow: localStorage.getItem("codeRow") })`);
+  check(Math.abs(fresh.width - 460) <= 8 && fresh.collapsed === null && fresh.codeRow === null,
+    `the test window starts from defaults (460 px wide, empty web storage), not your saved window settings: ${JSON.stringify(fresh)}`);
+  // Start with the panel open (still a useful guard), and record anything that collapses it during the test
+  // (with where it came from).
   await evaluate(`(() => {
     document.body.classList.remove("collapsed");
     try { localStorage.setItem("collapsed", "0"); } catch {}
@@ -176,6 +182,15 @@ try {
   await groq.close();
   await ollama.close();
   for (const dir of [projectDir, lessonDir, tmp]) fs.rmSync(dir, { recursive: true, force: true });
+}
+// ...and after the run (window closed), your personal window settings are byte-for-byte what they were before.
+if (!failed) {
+  try {
+    check(personalWindowState() === personalBefore, "your personal window settings (cache/window.json and the window's localStorage) are unchanged");
+  } catch (err) {
+    failed = true;
+    console.error(`\n${err.message}`);
+  }
 }
 
 console.log(failed ? "\nCode e2e FAILED" : "\nCode e2e passed");

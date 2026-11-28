@@ -23,7 +23,9 @@ import { parseVoiceCommand, commandPhrases } from "../voice-commands.js";
 
 const APP_DIR = import.meta.dirname;
 const CACHE_DIR = path.join(MENTOR_DIR, "cache");
-const WINDOW_FILE = path.join(CACHE_DIR, "window.json");
+// Window tests pass their own window file and web-storage folder (tests/e2e/cdp.mjs), so your personal window
+// settings never change a test result and tests never overwrite them. Without these variables nothing changes.
+const WINDOW_FILE = process.env.MENTOR_WINDOW_FILE || path.join(CACHE_DIR, "window.json");
 const ENGINE_PID_FILE = path.join(CACHE_DIR, "voicevox-engine.pid");
 const SETTINGS_FILE = path.join(CACHE_DIR, "settings.json"); // small preferences, like speech speed
 
@@ -41,6 +43,13 @@ function saveSettings(settings) {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
   process.exit(0);
+}
+
+// Tests only: the window's web storage (localStorage: the collapsed panel, the open Code row) goes to the test's own
+// folder. Only "sessionData" moves; "userData" stays, so the one-Kiritan-at-a-time lock above works as before.
+if (process.env.MENTOR_SESSION_DATA_DIR) {
+  fs.mkdirSync(process.env.MENTOR_SESSION_DATA_DIR, { recursive: true });
+  app.setPath("sessionData", process.env.MENTOR_SESSION_DATA_DIR);
 }
 
 const mentor = new Mentor();
@@ -326,7 +335,7 @@ function createWindow() {
     saveTimer = setTimeout(() => {
       if (!win || win.isDestroyed()) return;
       try {
-        fs.mkdirSync(CACHE_DIR, { recursive: true });
+        fs.mkdirSync(path.dirname(WINDOW_FILE), { recursive: true });
         fs.writeFileSync(WINDOW_FILE, JSON.stringify(win.getBounds()));
       } catch { /* not important */ }
     }, 600);

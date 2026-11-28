@@ -73,7 +73,7 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
     - The lessons rule: in `lessons/` she asks "hint first or write it?" before any AI call.
     - The bridge now has `GET /events` (a long poll for proposals) and `POST /proposal` (the extension reports back). Only the extension edits files when VS Code is connected.
   - **Lesson learned:** writing JS through bash heredocs or `node -e` mangled backslashes (`\\d` → `\d`, `\r\n` → real line breaks) and broke code silently twice. **Write code files with the Write/Edit tools, never shell strings.**
-  - Window tests share the Electron window's localStorage (collapsed panel, open rows) with earlier runs, so reset that state at the start of a test.
+  - Window tests get their own window file and web storage: `cdp.mjs` passes `MENTOR_WINDOW_FILE` and `MENTOR_SESSION_DATA_DIR`, and only `sessionData` moves, so the single-instance lock is unchanged (fixed 2026-11-28, before M1 Step 1). The learner's `cache/window.json` and localStorage never affect a test and are never overwritten; the code suite checks both with `personalWindowState()`. Before this fix they were shared, and a narrowed real window broke a test.
   - The VS Code e2e uses its own `_e2e-vscode-<id>` copy of the print bug (a new folder each run). The learner's real hello.js may already be fixed.
 - **Phase 4.6 (2026-11-13 → 19), "a senior pair coder": file trees, code, PostgreSQL, live comments, teach the terms:**
   - `live.js` (LiveCommentator): acorn names constructs with TERMS meanings and flags SQL built from strings as SQL injection. It emits "live" events and pushes them to VS Code (end-of-line decorations, setting `kiritan.liveComments`). Only new keys are announced; keys are stable across line moves.
@@ -142,6 +142,18 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
   - Unknown kinds = `private-code`. `may-train` providers are off by default and never a fallback. Schemas + visible "Why" are deferred.
   - Every typed question attaches a file today, so a deliberate "general question" path is a Step 3 decision for the learner.
   - Tests use fakes only, never real quota. Never weaken privacy for availability.
+  - **Step 1 (done 2026-11-28):**
+    - `providers/openai-compatible.js` is the generic adapter. Per-provider settings: `answerLengthParam`, `reasoningEffort`, `usageOf`. `createThinkFilter` hides `<think>` even when the tags arrive split; before Step 1, split tags leaked.
+    - `providers/groq.js` is the Groq preset. `providers/errors.js` holds `CloudError` (same reasons, plus `provider`) and `describeProviderError`.
+    - `cloud.js` is the thin compatibility layer (same exports), so `core.js` and the bench are unchanged.
+    - Fakes: `tests/helpers/fake-openai.js` is the generic one; `fake-groq.js` wraps it.
+    - **Write characterization tests against the old code before moving code.** That's how the split-tag bug was found.
+  - **The Accept-button fix (2026-11-28):**
+    - `#proposal-panel > .row` is sticky, plus a scroll-state container query, so the solid band shows only while pinned. CSS only.
+    - Window suite #10 is `tests/e2e/layout.e2e.mjs` (460 px + 380 px). Window tests can set their size with their own `MENTOR_WINDOW_FILE`.
+    - **The window's CSP (`style-src 'self'`) blocks injected `<style>`.** Probes use a constructable stylesheet (CSSOM).
+  - **The secret scanner flags a setting whose name contains token/secret/key/password when it's given a string value of 6+ characters** (for example a setting named maxTokensField holding the text max_tokens). Name settings accordingly, or build test values at runtime. Never weaken the scanner. Run `scan-files` on new files before reporting.
+  - Don't edit files the app loads while a window run is in progress. A run counts only if the code was fixed for the whole run (record hashes).
 - After changing any UI, look at a screenshot from the e2e test. A test once passed while the evidence bar was invisible.
 - **Roadmap for evolving Kiritan: `mentor/docs/PLAN.md`** (audit, principles, phases 1–8, open decisions). Follow its phase order and update its status as phases finish. Core principle: code verifies, AI explains.
 - It's also their long-term portfolio project. In later phases they extend it themselves (React dashboard, database, tests, mobile).

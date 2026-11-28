@@ -727,6 +727,29 @@ body.collapsed .drag-handle { opacity: 1; }
 .diff .same { color: var(--muted); }
 .diff .gap { color: var(--muted); font-style: italic; text-align: center; background: rgba(255, 255, 255, 0.03); }
 .proposal-panel .row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+/* The Code-with-me card's buttons stay on screen at any window width (M1, from Step 0 finding 5). The card still
+   opens with its title at the top, and Accept / Reject stay pinned to the bottom of the visible area while the card
+   is on screen. Only #proposal-panel: the Plan and Git cards share the class but keep their layout. */
+#proposal-panel > .row {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  container-type: scroll-state; /* lets the rule below know when the row is pinned */
+}
+/* Only while pinned: a solid band behind the buttons (--card without its transparency) that reaches the card's edges
+   and the bottom edge of the scrolling area (over .content's 10 px bottom padding), so no text shows through or below
+   the buttons. When nothing needs pinning, the card looks exactly as it did before. */
+#proposal-panel > .row::before {
+  content: "";
+  display: none;
+  position: absolute;
+  inset: -8px -10px -10px;
+  z-index: -1;
+  background: linear-gradient(rgba(92, 201, 138, 0.06), rgba(92, 201, 138, 0.06)), rgb(22, 22, 32);
+}
+@container scroll-state(stuck: bottom) {
+  #proposal-panel > .row::before { display: block; }
+}
 
 /* ---------- Phase 4.6: Live comments, planner, Git coach ---------- */
 
