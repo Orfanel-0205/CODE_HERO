@@ -11,6 +11,7 @@ import path from "node:path";
 
 import { launchApp, check, ROOT, MENTOR } from "./cdp.mjs";
 import { startFakeOllama } from "../helpers/fake-ollama.js";
+import { readState } from "../../sandbox/firewall.js";
 
 const out = path.join(MENTOR, "bench", "results");
 const lessonDir = path.join(ROOT, "lessons", "phase-1-javascript", `_e2e-sandbox-${Date.now().toString(36)}`);
@@ -37,7 +38,9 @@ try {
   await app.waitFor("ready", `/Ready!/.test(document.getElementById("status").textContent)`, 60000);
   await app.waitFor("self-test", `/self-test passed/.test(document.getElementById("sandbox-status").textContent)`, 30000);
   let line = await todayText(app.evaluate);
-  check(line.visible && !line.bad && /🔒 Sandbox: self-test passed \(seat belt, not a security boundary\)/.test(line.text), `the Today tab shows the self-test result: "${line.text.slice(0, 80)}..."`);
+  check(line.visible && !line.bad && /🔒 Sandbox: self-test passed \(seat belt, not a security boundary(; plus a firewall rule for its own node\.exe)?\)/.test(line.text), `the Today tab shows the self-test result: "${line.text.slice(0, 80)}..."`);
+  // M0 Step 6: when T2 is set up on this laptop, the line must say so (and the self-test then checked the rules).
+  if (readState()?.enabled) check(/plus a firewall rule for its own node\.exe/.test(line.text), "T2 is set up here, and the Today line says so");
   await app.screenshot(path.join(out, "e2e-sandbox-today.png"));
 
   let evidence = await reviewOf("escape.js", `require("fs").writeFileSync(${JSON.stringify(outside)}, "x");\nconsole.log("done");\n`);

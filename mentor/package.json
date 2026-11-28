@@ -16,7 +16,8 @@
     "audit:verify": "node scripts/audit.mjs verify",
     "audit:anchor": "node scripts/audit.mjs anchor",
     "audit:reset": "node scripts/audit.mjs reset",
-    "audit:acl": "node scripts/audit.mjs acl"
+    "audit:acl": "node scripts/audit.mjs acl",
+    "sandbox:firewall": "node scripts/sandbox-firewall.mjs"
   },
   "engines": {
     "node": ">=20.11"

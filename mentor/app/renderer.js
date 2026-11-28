@@ -606,7 +606,7 @@ function renderSandbox(status) {
   if (!status) return;
   const bad = status.state === "unavailable";
   box.textContent = status.state === "ok"
-    ? "🔒 Sandbox: self-test passed (seat belt, not a security boundary). Your lesson files, tests and Kiritan's own code run only inside it."
+    ? `🔒 Sandbox: self-test passed (seat belt, not a security boundary${status.tier === "T1+T2" ? "; plus a firewall rule for its own node.exe" : ""}). Your lesson files, tests and Kiritan's own code run only inside it.`
     : bad
       ? `🔒 Sandbox unavailable, so Kiritan won't run any code: ${status.message}`
       : "🔒 Sandbox: self-test running…";

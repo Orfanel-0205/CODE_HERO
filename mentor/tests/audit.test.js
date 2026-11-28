@@ -391,3 +391,45 @@ test("Kiritan records what she does (AI requests, start/stop) without the questi
     await second.mentor.shutdown();
   }
 });
+
+test("M0 Step 7: daily logs older than 90 days are deleted, each one AUDITED first; with a broken audit log, none are", async (t) => {
+  const ollama = await startFakeOllama();
+  t.after(() => ollama.close());
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "kiritan-retention-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const logDir = path.join(root, "logs");
+  fs.mkdirSync(logDir, { recursive: true });
+  const day = (ago) => {
+    const d = new Date(Date.now() - ago * DAY);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.md`;
+  };
+  const old = day(120);
+  const recent = day(10);
+  for (const name of [old, recent, "notes.md"]) fs.writeFileSync(path.join(logDir, name), "## a review\n");
+  const start = async () => {
+    const mentor = new Mentor({ config: loadConfig({ ollamaUrl: ollama.url, watchFolders: ["lessons"] }, { file: null }), root, logDir });
+    await mentor.start({ watch: false, warmUp: false });
+    return mentor;
+  };
+
+  const first = await start();
+  assert.deepEqual(await first.logPruning, [old]);
+  await first.shutdown();
+  assert.deepEqual(fs.readdirSync(logDir).filter((n) => n.endsWith(".md")).sort(), [recent, "notes.md"].sort(), "the recent log and other files stay");
+  const pruned = records(path.join(logDir, "audit")).find((r) => r.type === "retention.log-pruned");
+  assert.deepEqual(pruned.details, { file: old, olderThanDays: 90 }, "the deletion is in the audit log");
+
+  // Break the audit chain, then put an old log back: it must NOT be deleted without a record.
+  const segment = path.join(logDir, "audit", SEG1);
+  writeLines(segment, lines(segment).map((l, i) => (i === 0 ? l.replace("kiritan.started", "kiritan.STARTED") : l)));
+  fs.writeFileSync(path.join(logDir, old), "## an old review\n");
+  const second = await start();
+  try {
+    assert.equal(second.auditStatus.state, "failed");
+    assert.deepEqual(await second.logPruning, []);
+    assert.ok(fs.existsSync(path.join(logDir, old)), "not recorded → not deleted (fail closed)");
+  } finally {
+    await second.shutdown();
+  }
+});

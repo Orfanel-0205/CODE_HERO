@@ -217,3 +217,33 @@
   2. Commit Step 5.
   3. Start Kiritan and look at the 🔒 line in the Today tab.
   4. Then Step 6 (optional firewall, needs your UAC approval) or Step 7 (retention + security docs + final check).
+- **Done by you:** tagged `pre-sandbox` (→ `aa72220`) and committed Step 5 (`421cb4c`, `e912bf6`, `b01fb07`).
+
+### 2026-11-28: M0 Steps 6–7, firewall (T2), retention, security docs → M0 complete
+- **Step 6 (you approved the UAC prompt):**
+  - The sandbox now runs its own copy of `node.exe`, and two Windows Firewall rules block network traffic for **that copy only**. Your normal Node.js is unaffected.
+  - **Measured:** internet connections and direct DNS are blocked; **localhost and DNS through Windows are not** (a Windows service does the lookup). Both are written down as limitations.
+  - The self-test now has 17 checks and fails closed if the rules disappear.
+- **Step 7:**
+  - Daily logs older than 90 days are deleted, each deletion recorded in the audit log first (nothing is deleted if the audit log is broken).
+  - New docs: `mentor/docs/security.md` (what's protected, how, and what is NOT) and `mentor/docs/m0-report.md`.
+- **Final full check:**
+  - 255 unit tests: 254 pass, 0 fail, 1 skipped.
+  - 9 window suites, 150 checks: all pass (the sandbox suite rerun after a test-only fix).
+  - Real VS Code: 8/8.
+  - Real database: 8/8.
+- **Whole M0, in one day:**
+  - Your project is in Git, with a secret-scanning hook.
+  - Secrets stay out of AI requests and logs.
+  - A tamper-evident audit log.
+  - Every code run in a sandbox with an OS firewall layer.
+  - Honest labels: "reported by the sandboxed run"; AI tests never prove anything.
+- **What you can learn from this step:**
+  - **Measure the protection you add:** the firewall stops the internet but not localhost or DNS, and you only know that by testing.
+  - **A security doc lists what is NOT protected**, not just what is.
+  - **Retention and audit work together:** deleting old data is fine, as long as the deletion itself is recorded.
+- **Next:**
+  1. Commit Steps 6–7, then `git tag m0`.
+  2. Back to learning: fix `hello.js` (`print` → `console.log`), then the shop API project.
+  3. M1 (providers + schemas) when you're ready.
+- **Practice task (10 min):** run `npm.cmd --prefix mentor run sandbox:firewall -- measure` yourself, and explain each line of the table in your own words. Which line would worry you most as a security tester, and why?

@@ -1,6 +1,6 @@
 # M0 "Foundation & Safety": Approved Plan and Implementation Checklist
 
-**Status:** design v2 approved 2026-11-28 with adjustments A–D. **Steps 0, 2, 3, 4 and 5 done; Step 1 done by the learner** (commit `6eab847`). Step 6 (optional T2 firewall, needs the learner's UAC approval) and Step 7 wait for the learner's go-ahead.
+**Status:** design v2 approved 2026-11-28 with adjustments A–D. **All steps done** (Step 1 by the learner; Step 6's UAC prompt approved by the learner). M0 is complete when the learner tags `m0`. Report: [m0-report.md](m0-report.md); security overview: [security.md](security.md).
 **Rule for every step:** inspect → change the smallest safe thing → run the baseline commands (`docs/m0-baseline.md`) → report exact results → the learner commits.
 
 ## Words used precisely in this plan (and in all M0 docs)
@@ -217,17 +217,32 @@
 2. **Cleanup order matters with background processes.** A test deleted its folder while the sandbox self-test was still running inside it (`EPERM`). `Mentor.shutdown()` now waits for sandbox processes (`sandbox.idle()`, at most 5 s with an unref'd timer). The test shuts down explicitly before deleting.
 3. **Concurrent first runs share one self-test** (a cached promise), instead of starting two.
 
-### Step 6 (optional, needs the learner's UAC approval): T2 firewall
-- [ ] A copy of `node.exe` in `mentor/sandbox/bin/` (version-checked and re-copied when Node updates, audited)
-- [ ] An outbound block rule for that path only (the learner approves the UAC prompt)
-- [ ] Measure: outbound internet blocked? **localhost** blocked? (expected: not filtered; document the measured result)
-- [ ] The self-test checks the rule still exists
+### Step 6 (optional, needs the learner's UAC approval): T2 firewall ✅ (2026-11-28, the learner approved the UAC prompt)
+- [x] A copy of `node.exe` in `mentor/sandbox/bin/` (Git-ignored, about 90 MB). Re-copied at start when the real one changed (size and timestamp recorded in `mentor/cache/sandbox-firewall.json`); every re-copy is recorded as `sandbox.node-copied` in the audit log.
+- [x] **Two** rules for that path only, created with **one** UAC prompt: `Kiritan sandbox (T2) - block outbound` and `... - block inbound` (inbound added as cheap defense in depth).
+  - `npm run sandbox:firewall -- setup` is a dry run; `-- setup --yes` does it.
+  - `-- remove --yes` undoes it (one prompt).
+  - Elevation uses `-EncodedCommand`, so the execution policy is untouched.
+- [x] **Measured** with the same probe, real `node.exe` (control) vs the copy, with no JavaScript block involved:
 
-### Step 7: Retention, documentation, final verification
-- [ ] Daily `.md` log retention (90 days, audited)
-- [ ] `docs/security.md`: the threat model, each protection labeled prevention / detection / mitigation / fail closed, **every Windows limitation below**, what isn't protected
-- [ ] `docs/m0-report.md`, README security section, CLAUDE.md, PROGRESS.md
-- [ ] Full baseline rerun → the learner tags `m0`
+  | | Control | Copy |
+  |---|---|---|
+  | TCP to the internet (1.1.1.1:443) | connected | **blocked** (EACCES) |
+  | TCP to 127.0.0.1 | connected | **connected (localhost isn't filtered)** |
+  | DNS lookup through Windows (svchost) | resolved | **resolved (not filtered: the DNS Client service does the lookup)** |
+  | DNS directly over UDP (1.1.1.1) | resolved | **blocked** (timeout) |
+- [x] The self-test checks T2 when it's set up (17 checks): the copy exists, the firewall is on for the current network, and both rules exist, are on, block, have the right direction and name the copy. Any problem → **fail closed** (`tests/firewall.test.js`). Reading rules needs no admin (`netsh`, measured).
+- Limits added to the Windows list: #12 localhost, #13 DNS through Windows, #15 English `netsh` field names.
+
+### Step 6: what I found
+1. **Windows' DNS rule belongs to `svchost.exe`**, a hint that a per-program rule can't stop name lookups. The measurement confirmed it.
+2. **Reading firewall rules works without admin**, so the startup check never needs a UAC prompt.
+
+### Step 7: Retention, documentation, final verification ✅ (2026-11-28; the learner tags `m0`)
+- [x] Daily `.md` log retention: logs older than `logs.retentionDays` (90) are deleted at start, each deletion recorded as `retention.log-pruned` **first**. If the audit log isn't recording (a failed check), nothing is deleted (fail closed). Tested in `audit.test.js`.
+- [x] [security.md](security.md): the threat model, every protection labeled prevention / detection / mitigation / fail closed, all 15 Windows limitations, what isn't protected, and commands to check it yourself
+- [x] [m0-report.md](m0-report.md), README security section, CLAUDE.md, PROGRESS.md
+- [x] Full baseline rerun (numbers in `m0-baseline.md`) → **the learner tags `m0`**
 
 ## Python rule (adjustment C)
 - **AI-generated Python code is never executed** until T3 (AppContainer + Job Object) or another **tested** OS-level isolation exists. Python has no equivalent of Node's permission model.
@@ -246,3 +261,7 @@
 9. **PowerShell 5.1** writes UTF-16 with `>>`, so never use it for `.gitignore` or config files.
 10. **PowerShell variable names ignore case** (`$p` overwrites `$P`): a bug seen while testing M0.
 11. **libuv copies 11 system variables** (USERNAME, USERPROFILE, PATH, …) into a child's environment when they're missing, so the sandbox sets them itself with neutral values. `os.userInfo()` and `os.hostname()` still show the real user and PC name.
+12. **Windows Firewall doesn't filter localhost** (measured in Step 6: the blocked copy still connected to 127.0.0.1).
+13. **DNS lookups go through a Windows service** (svchost), so a per-program firewall rule doesn't stop them (measured in Step 6).
+14. **The audit lock**: creating a file while another process deletes the same name gives "access denied" ("delete pending"); handled as "busy" (Step 5).
+15. **netsh field names are English** on this laptop; on another Windows language the T2 check can't read the rules and fails closed.

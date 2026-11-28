@@ -185,7 +185,9 @@ export class Sandbox {
    * root: where runs happen (a folder only Kiritan uses). acl: windowsAcl from audit.js (or null = don't touch permissions).
    * Limits: heapMB (V8 heap only), memoryLimitMB (watchdog, best effort), maxOutputBytes, maxFileBytes, maxTotalBytes, maxFiles.
    */
-  constructor({ root = defaultSandboxRoot(), nodePath = "node", acl = null, heapMB = 256, memoryLimitMB = 512, memoryPollMs = 1000, maxOutputBytes = 1024 * 1024, maxFileBytes = 1024 * 1024, maxTotalBytes = 20 * 1024 * 1024, maxFiles = 500, extensions = DEFAULT_EXTENSIONS } = {}) {
+  constructor({ root = defaultSandboxRoot(), nodePath = "node", acl = null, heapMB = 256, memoryLimitMB = 512, memoryPollMs = 1000, maxOutputBytes = 1024 * 1024, maxFileBytes = 1024 * 1024, maxTotalBytes = 20 * 1024 * 1024, maxFiles = 500, extensions = DEFAULT_EXTENSIONS, extraChecks = null } = {}) {
+    // extraChecks (M0 Step 6): more self-test checks, like the T2 firewall rules. Any failure fails closed too.
+    this.extraChecks = extraChecks;
     if (!root) throw new Error("The sandbox needs a root folder.");
     this.root = path.resolve(root);
     this.nodePath = resolveExecutable(nodePath);
@@ -435,6 +437,7 @@ export class Sandbox {
       checks.push({ name: "a minimal environment (nothing from Kiritan's)", expect: "minimal", got: extra.length ? extra.join(", ") : "minimal", ok: extra.length === 0 });
       checks.push({ name: "neutral Windows variables (not your user name)", expect: SANDBOX_USER, got: String(results.user), ok: results.user === SANDBOX_USER });
       checks.push({ name: "Node's permission API answers 'no' for outside writes", expect: "true", got: String(results.permissionApi), ok: results.permissionApi === true });
+      if (this.extraChecks) checks.push(...(await this.extraChecks()));
       const failed = checks.filter((c) => !c.ok);
       return {
         ok: failed.length === 0,

@@ -120,7 +120,18 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
     - Window tests get `MENTOR_SANDBOX_DIR`; `MENTOR_NODE_PATH` overrides `verify.nodePath`.
     - Window suite #9: `tests/e2e/sandbox.e2e.mjs` (fail closed via a sandbox path with a comma).
     - The audit lock treats EPERM/EACCES/EBUSY as busy (Windows "delete pending").
-    - The learner tags `pre-sandbox` on `aa72220`. Reusing the path of a deleted file whose tab stayed open made VS Code's TypeScript checker drop the jsconfig, so no `print` error appeared. Step 4 note: `%TEMP%` here inherits access for Administrators + 2 other local accounts, so sandbox temp folders need the same restriction.
+    - The learner tagged `pre-sandbox` on `aa72220`.
+  - **Step 6 (optional T2, set up on this laptop; the learner approved the UAC prompt):**
+    - `sandbox/firewall.js` + `npm run sandbox:firewall` (`status` / `setup [--yes]` / `measure` / `remove [--yes]`).
+    - The sandbox runs `mentor/sandbox/bin/node.exe` (a Git-ignored copy, re-copied after Node updates and audited). Two netsh rules block it (out + in). The state is in `mentor/cache/sandbox-firewall.json`.
+    - The self-test adds 3 checks (17 total) and fails closed if the rules are gone.
+    - **Measured:** internet TCP and direct DNS are blocked; **localhost and DNS through Windows (svchost) are NOT**.
+    - Never create or remove the rules without the learner approving the UAC prompt.
+    - Unit tests never use T2 (it's ignored under `node --test`). Window tests do use it on this machine.
+  - **Step 7:**
+    - Daily `logs/<date>.md` older than 90 days are deleted, each recorded as `retention.log-pruned` first. Nothing is deleted if the audit log isn't recording.
+    - The docs are `docs/security.md` (threat model, protections table, 15 Windows limitations, what isn't protected) and `docs/m0-report.md`.
+    - **M0 is complete when the learner tags `m0`.** Reusing the path of a deleted file whose tab stayed open made VS Code's TypeScript checker drop the jsconfig, so no `print` error appeared. Step 4 note: `%TEMP%` here inherits access for Administrators + 2 other local accounts, so sandbox temp folders need the same restriction.
   - `privacy.js` (patterns, one-way redaction, one-way AI placeholders, no restoration of real secrets) + `secret-scan.js` / `npm run secrets:scan` / `.githooks/pre-commit`. **Test fixtures must build fake secrets at runtime** (the first-commit dry run found 8 false alarms; fixed with 6-character minimum values and `${` = interpolation).
   - Wording: Node's permission model is a **seat belt, never a security boundary**. Label protections as prevention / detection / mitigation / fail closed. Sandbox-reported test results are never called "verified".
   - **Never execute AI-generated Python** until T3 (AppContainer + Job Object) or other tested OS isolation exists.

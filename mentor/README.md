@@ -263,6 +263,19 @@ Your lesson files, exercise tests, Kiritan's own suggested code and Code-with-me
 
 **What it is and isn't:** Node's permission model is a **seat belt** (Node's own word) that stops accidents, not a security boundary. The network block is accident prevention, not isolation. `os.userInfo()` can still read your Windows user name. A very fast memory spike can go past the limit for about a second. A real boundary (Windows AppContainer + Job Object) is planned as tier T3. AI-generated **Python is never run**.
 
+**Optional T2, a firewall rule (set up on this laptop):** the sandbox runs its own copy of `node.exe` (`mentor/sandbox/bin/`, re-copied after Node updates), and two Windows Firewall rules block network traffic for **that copy only**. Your normal Node.js isn't affected.
+- Measured: internet connections are **blocked**, but **localhost and DNS through Windows are not**.
+- When T2 is set up, the self-test checks the rules at every start and fails closed if they're gone.
+
+| Command (PowerShell, from CODE_HERO) | What it does |
+|---|---|
+| `npm.cmd --prefix mentor run sandbox:firewall` | Status: the copy, firewall on, both rules |
+| `npm.cmd --prefix mentor run sandbox:firewall -- setup --yes` | Set it up (one UAC prompt); without `--yes` it only explains |
+| `npm.cmd --prefix mentor run sandbox:firewall -- measure` | What the rules really block right now |
+| `npm.cmd --prefix mentor run sandbox:firewall -- remove --yes` | Undo (one UAC prompt); the sandbox goes back to T1 |
+
+**The whole picture** (what's protected, how each protection works, all Windows limitations, and what is NOT protected) is in [docs/security.md](docs/security.md). Daily logs older than 90 days are deleted automatically, and each deletion is recorded in the audit log first.
+
 ### 🛡 The audit log: what Kiritan did, tamper-evident (M0)
 Kiritan keeps a signed record of what she does in `mentor/logs/audit/`: AI requests (who answered and how many secrets were hidden, never the question), proposals (created, refused, accepted, rejected, undone, moved to .env), code she ran, SQL checks, start and stop.
 
@@ -286,7 +299,7 @@ Kiritan keeps a signed record of what she does in `mentor/logs/audit/`: AI reque
 
 | Command | What it does |
 |---|---|
-| `npm test` | 248 automated tests (one real-PostgreSQL test runs only when `MENTOR_TEST_DATABASE_URL` is set), with no Ollama or GPU needed (fake Ollama). They cover the queue, Stop, fact checks, the `print` regression, bridge security, VS Code context, the code reader, **curriculum content (every example and answer is run)**, exercises (reference solutions must pass), the hint ladder, the Teach, Pair and Debug modes, **speech cleanup and the sentence pipeline, spoken commands, the real Windows recognizer**, and **Groq routing, privacy, fallbacks and key safety, plus Code with me**, and **live comments, the planner and build steps, the SQL checker's safety rules, and the Git coach on real temporary repositories**, **secret handling (placeholders in every AI request, blocked proposals, scrubbed logs) and the staged-file scanner**, and **the audit log (every tampering case, crashes, rotation, retention, two writers at once, real Windows permissions, the CLI)**, **the sandbox (real sandboxed runs: every forbidden action, junctions, memory and loop limits, failing closed)** (a fake Groq, so no key or quota is used). |
+| `npm test` | 255 automated tests (one real-PostgreSQL test runs only when `MENTOR_TEST_DATABASE_URL` is set), with no Ollama or GPU needed (fake Ollama). They cover the queue, Stop, fact checks, the `print` regression, bridge security, VS Code context, the code reader, **curriculum content (every example and answer is run)**, exercises (reference solutions must pass), the hint ladder, the Teach, Pair and Debug modes, **speech cleanup and the sentence pipeline, spoken commands, the real Windows recognizer**, and **Groq routing, privacy, fallbacks and key safety, plus Code with me**, and **live comments, the planner and build steps, the SQL checker's safety rules, and the Git coach on real temporary repositories**, **secret handling (placeholders in every AI request, blocked proposals, scrubbed logs) and the staged-file scanner**, and **the audit log (every tampering case, crashes, rotation, retention, two writers at once, real Windows permissions, the CLI)**, **the sandbox (real sandboxed runs: every forbidden action, junctions, memory and loop limits, failing closed)** (a fake Groq, so no key or quota is used). |
 | `npm run test:e2e` | Opens the real window: Stop (fake AI), Teach/Pair/Debug plus hints (fake AI), a smoke test (real AI and voice) with CPU, RAM and GPU measured, **voice** (a fake microphone says "teach me loops"; pause, speed and Stop are checked), **cloud** (fake Groq: label, usage, fallback), **code** (fix → diff → Accept → Undo; the lessons rule; a blocked proposal → Move it to .env), **build** (live comments over the real bridge; plan → PLAN.md → build a step → files on disk; Commit coach) and **audit** (the Today line; a tampered log shows red and nothing is re-anchored; widened permissions) and **sandbox** (the self-test line; a blocked write; fail closed: nothing runs). Close Kiritan first. Window tests never use your real Groq key. |
 | `node tests/e2e/vscode.e2e.mjs` | Your **real VS Code** with the installed extension: connection, live file, VS Code's problems, the Explain button. It uses its own throwaway copy of the `print` bug, never your `hello.js`. |
 | `npm run bench` | Scores every installed model on 13 real Kiritan tasks. Results go to `bench/results/`. Nothing is downloaded. |
@@ -344,7 +357,7 @@ The small local AI is helpful but **not always right**. In testing it caught rea
 | `privacy.js` | The one place for finding and hiding secrets: patterns, placeholders for AI requests, redaction for logs, "Move it to .env" |
 | `secret-scan.js`, `scripts/scan-secrets.mjs` | The staged-file secret scan used by `npm run secrets:scan` and `.githooks/pre-commit` |
 | `audit.js`, `scripts/audit.mjs` | The audit log: signed, chained records, the anchor, rotation, retention, the lock, Windows permissions, and the `audit:*` commands |
-| `sandbox.js`, `sandbox/no-network.cjs` | The sandbox (tier T1, M0 Steps 4–5): a fresh folder per run, Node's permission model (a seat belt, not a security boundary), network modules and signals blocked (accident prevention), limits, and a self-test that fails closed. Every code run goes through it. |
+| `sandbox.js`, `sandbox/no-network.cjs`, `sandbox/firewall.js` | The sandbox (tier T1, M0 Steps 4–5; optional T2 firewall rules, Step 6): a fresh folder per run, Node's permission model (a seat belt, not a security boundary), network modules and signals blocked (accident prevention), limits, and a self-test that fails closed. Every code run goes through it. |
 | `prompts.js` | The mentor's instructions. Edit these to change how she teaches. |
 | `voicevox.js` | Kiritan's voice: starts the engine and turns text into speech |
 | `speech.js` | How she speaks: cleans text (never code), splits it into sentences, and makes audio sentence by sentence |

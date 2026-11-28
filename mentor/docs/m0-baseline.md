@@ -87,4 +87,23 @@ Notes:
 | Real VS Code | **8 ✔**, exit 0 |
 | Real database | **8 tests: 8 pass**; the password never appeared in the raw output |
 
+## Final M0 baseline (after Steps 6–7, 2026-11-28, with T2 set up on this laptop)
+
+| Layer | Result |
+|---|---|
+| Unit total | **255 tests: 254 pass, 0 fail, 1 skipped** (measured) = 248 + 6 in `firewall.test.js` + 1 retention test in `audit.test.js` |
+| Window: stop / teach / smoke / voice / cloud / code / build / audit | **14 / 19 / 11 / 26 / 10 / 26 / 21 / 13 ✔**, all exit 0, in one pass, with the sandbox using T2 (its own `node.exe` + the firewall checks) |
+| Window: sandbox | **10 ✔**, exit 0, **in a separate rerun**. In the full pass it stopped at its first check, because its text check only knew the T1 wording ("…boundary)") and T2 adds "; plus a firewall rule …". Only the test file changed: it now accepts both, and **requires** the T2 wording when T2 is set up (+1 check). |
+| **Window total** | **9 suites, 150 checks, all pass** |
+| Real VS Code | **8 ✔**, exit 0 |
+| Real database | **8 tests: 8 pass**; the password never appeared in the raw output |
+
+## Before M0 → after M0
+
+| Layer | Before (start of the day) | After M0 |
+|---|---|---|
+| Unit | 173 (172 pass, 1 skipped) | **255 (254 pass, 1 skipped)** |
+| Window | 7 suites, 116 checks | **9 suites, 150 checks** |
+| Real VS Code / real DB | 8 / 8 | 8 / 8 |
+
 Rerun this baseline with the same commands before and after every M0 step.

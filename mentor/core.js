@@ -27,6 +27,7 @@ import {
 } from "./privacy.js";
 import { AuditLog, defaultSecureDir, windowsAcl, WITNESS_FILE } from "./audit.js";
 import { Sandbox, defaultSandboxRoot } from "./sandbox.js";
+import * as firewall from "./sandbox/firewall.js";
 import {
   verifyFile, describeEvidence, summarizeEvidence, provedWorking, rawEvidenceText, syntaxCheckCode,
   runSnippet, isLessonFile,
@@ -115,6 +116,9 @@ const DEFAULT_CONFIG = {
     maxSegmentMB: 5,           // a new file every 5 MB
     retentionDays: 365,        // older closed files are pruned (each prune is recorded first)
   },
+  logs: {
+    retentionDays: 90,         // M0 Step 7: daily logs/<date>.md older than this are deleted (each deletion is audited first)
+  },
   hideFromScreenshots: true,
   waitAfterSaveSeconds: 3,
   keepModelLoadedMinutes: 5,
@@ -122,7 +126,7 @@ const DEFAULT_CONFIG = {
   engineeringContextSize: 8192,
   maxFileKB: 60,
 };
-const GROUP_SETTINGS = ["voicevox", "screenWatch", "verify", "vscode", "voiceInput", "cloud", "audit"];
+const GROUP_SETTINGS = ["voicevox", "screenWatch", "verify", "vscode", "voiceInput", "cloud", "audit", "logs"];
 
 const wait = (ms, signal) => new Promise((resolve, reject) => {
   const timer = setTimeout(resolve, ms);
@@ -250,10 +254,27 @@ export class Mentor extends EventEmitter {
     });
     // M0 Step 5: every run of your code, Kiritan's code or tests goes through this sandbox (tier T1: a seat belt,
     // not a security boundary). Its self-test runs at start; if it fails, nothing is run at all (fail closed).
+    // M0 Step 6 (optional T2): when the learner set up the firewall rules on this laptop, the sandbox runs its own
+    // copy of node.exe (re-copied here after a Node update) and the self-test also checks the rules: fail closed.
+    // Tests never use it (they'd depend on this machine's firewall).
+    const t2 = process.env.NODE_TEST_CONTEXT || deps.sandbox ? null : firewall.readState();
+    let sandboxNode = this.config.verify.nodePath;
+    this.t2 = null;
+    if (t2?.enabled) {
+      try {
+        const copy = firewall.ensureNodeCopy({ systemNode: this.config.verify.nodePath, copyPath: t2.program, state: t2 });
+        if (copy.copied) firewall.writeState({ ...t2, source: copy.source, copiedAt: new Date().toISOString() });
+        this.t2 = { program: t2.program, copied: copy.copied ? copy.reason : null };
+      } catch (err) {
+        this.t2 = { program: t2.program, copied: null, error: err.message }; // the self-test will report what's wrong
+      }
+      sandboxNode = t2.program;
+    }
     this.sandbox = deps.sandbox ?? new Sandbox({
       root: sandboxRoot ?? defaultSandboxRoot() ?? path.join(logDir, ".sandbox"),
-      nodePath: this.config.verify.nodePath,
+      nodePath: sandboxNode,
       acl: process.env.NODE_TEST_CONTEXT ? null : windowsAcl,
+      extraChecks: this.t2 ? () => firewall.firewallChecks(this.t2.program) : null,
     });
     this.sandboxStatus = { state: "checking", message: "The sandbox self-test is running." };
     this.localAvailable = true;  // false when Ollama isn't running (Groq can still answer)
@@ -526,12 +547,14 @@ export class Mentor extends EventEmitter {
    * run (lesson files, exercise tests, Kiritan's own code, Code-with-me tests) until it passes.
    */
   async checkSandbox() {
+    if (this.t2?.copied) this.audit.record("sandbox.node-copied", { reason: this.t2.copied, program: this.t2.program });
     const result = await this.sandbox.selfTest();
+    const tier = this.t2 ? "T1+T2" : "T1";
     this.sandboxStatus = result.ok
-      ? { state: "ok", message: "self-test passed", node: result.node }
-      : { state: "unavailable", message: result.reason };
+      ? { state: "ok", message: "self-test passed", node: result.node, tier }
+      : { state: "unavailable", message: result.reason, tier };
     this.emit("sandbox-status", this.sandboxStatus);
-    this.audit.record("sandbox.selftest", { ok: result.ok, node: result.node ?? null, failed: (result.checks ?? []).filter((c) => !c.ok).map((c) => c.name) });
+    this.audit.record("sandbox.selftest", { ok: result.ok, tier, node: result.node ?? null, failed: (result.checks ?? []).filter((c) => !c.ok).map((c) => c.name) });
     if (!result.ok) this.info(`🔒 The sandbox is unavailable, so Kiritan won't run any code (lesson files, tests, her own suggestions): ${result.reason}`, "warn");
     return this.sandboxStatus;
   }
@@ -551,6 +574,34 @@ export class Mentor extends EventEmitter {
     else if (s.state === "unverifiable") this.info(`🛡 The audit log can't be checked: ${s.message} (see the Today tab).`, "warn");
     else if (s.aclWarning) this.info(`🛡 ${s.aclWarning}`, "warn");
     this.audit.record("kiritan.started", { node: process.version, platform: process.platform });
+    this.logPruning = this.pruneDailyLogs(); // in the background; shutdown waits for it
+  }
+
+  /**
+   * M0 Step 7: daily review logs (logs/<YYYY-MM-DD>.md) older than logs.retentionDays (90) are deleted.
+   * Each deletion is written to the audit log FIRST and only then done. If the audit log isn't recording
+   * (a failed check), nothing is deleted: an unrecorded deletion is exactly what the audit is there to catch.
+   * Returns the names it deleted.
+   */
+  async pruneDailyLogs(now = new Date()) {
+    const days = this.config.logs.retentionDays;
+    const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days);
+    let names = [];
+    try { names = fs.readdirSync(this.logDir).filter((n) => /^\d{4}-\d{2}-\d{2}\.md$/.test(n)); } catch { return []; }
+    const deleted = [];
+    for (const name of names.sort()) {
+      const [y, m, d] = name.slice(0, 10).split("-").map(Number);
+      if (new Date(y, m - 1, d) >= cutoff) continue;
+      const record = await this.audit.record("retention.log-pruned", { file: name, olderThanDays: days });
+      if (!record) break; // not recorded → not deleted (fail closed)
+      try {
+        fs.rmSync(path.join(this.logDir, name), { force: true });
+        deleted.push(name);
+      } catch (err) {
+        this.info(`· Couldn't delete the old log ${name}: ${err.message}`, "warn");
+      }
+    }
+    return deleted;
   }
 
   // Checks the Groq key and model once at start (a quick, free model list request).
@@ -597,7 +648,7 @@ export class Mentor extends EventEmitter {
     forgetKnownSecrets(this.knownSecrets);
     // Sandboxed processes end (Stop cancelled their jobs) before their folders are deleted: on Windows a folder
     // can't be deleted while a process still uses it.
-    await Promise.race([Promise.allSettled([this.sandboxChecking, this.sandbox.idle()]), new Promise((r) => setTimeout(r, 5000).unref())]);
+    await Promise.race([Promise.allSettled([this.sandboxChecking, this.sandbox.idle(), this.logPruning]), new Promise((r) => setTimeout(r, 5000).unref())]);
     this.audit.record("kiritan.stopped", {});
     await this.audit.flush(); // every queued record is on disk before Kiritan exits
     // Free your GPU right away instead of waiting for the model to time out.
