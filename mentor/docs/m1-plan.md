@@ -1,0 +1,148 @@
+# M1 "Providers, Privacy Routing & Reliability": Approved Plan and Implementation Checklist
+
+**Status:** architecture approved by the learner on 2026-11-28 with decisions 1–4 below. **Step 0 in progress.** Test numbers: [m1-baseline.md](m1-baseline.md). The M0 foundation this builds on: [m0-report.md](m0-report.md), [security.md](security.md).
+**Rule for every step:** inspect → change the smallest safe thing → run the full baseline ([m1-baseline.md](m1-baseline.md)) → report exact results → the learner commits → **wait for the learner's OK before the next step.**
+
+## Hard constraints (from the learner, in force for all of M1)
+
+- **$0 budget.** No paid API, paid hosting, subscription or credit-card commitment. If a feature needs one, propose a genuinely free alternative or defer it. **Never silently introduce a cost.**
+- No new paid dependencies or services. (M1 plans **no new dependencies at all**: Node's built-in `fetch`, local JSON files.)
+- Preserve existing functionality and tests. When the privacy policy changes what a test expects (Step 3), every changed check is listed in the report; none is deleted silently.
+- Ollama stays fully usable without any cloud provider.
+- **Never weaken privacy to improve availability.** A blocked request goes to Ollama or fails with a clear message; it never goes to a weaker provider.
+- Automated tests use fakes only. **No real API quota** in `npm test` or `npm run test:e2e`. The benchmark (`npm run bench`) stays the only real-quota tool, and only the learner starts it.
+- Unchanged from M0: `guards.js` is never weakened; screen text and images never go to the cloud (`LOCAL_ONLY_KINDS`); keys live only in `mentor/.env`; secrets become one-way placeholders before any AI call; the learner runs every `git add` / `commit` / `tag`.
+
+## Words used precisely in this plan (and in all M1 docs)
+
+**Provider privacy classes**, strongest first:
+
+| Class | Meaning | Today |
+|---|---|---|
+| `local` | Runs on this laptop; nothing leaves it | Ollama |
+| `no-training` | The provider says it doesn't train on API data. **It may still keep the data** (Groq: up to 30 days for reliability and abuse checks, unless Zero Data Retention is on; its own pages describe retention inconsistently) | Groq |
+| `may-train` | The provider's free tier may use the data to train or improve models | none configured |
+| `unknown` | **The default for every new provider** until the learner classifies it | — |
+
+**`no-training` never means local, private, or zero retention.** No UI text or doc may say or imply that.
+
+**Data classes** (what a request carries):
+
+| Class | Meaning | Who may receive it |
+|---|---|---|
+| `screen` | Screen text (OCR), screenshots, images | `local` only, **fixed in code** |
+| `private-code` | Source files, selections, diffs, terminal output, editor context (open file, unsaved text, problems list), file trees, project plans | `local` only (decision 1) |
+| `general` | A question with **no** code, file, terminal or editor context attached | `local` or `no-training` (decisions 1 and 3) |
+
+**Fail closed** (as in M0): if Kiritan can't tell what a request carries, it treats it as `private-code`. If no allowed provider is available, the request goes to Ollama; if Ollama is down too, Kiritan says so clearly and doesn't send it anywhere.
+
+## The learner's decisions (2026-11-28)
+
+1. **Groq is strict (option b).** Private code, source files, diffs, terminal output, editor context and screen content stay local through Ollama. Groq may receive general questions that contain no private code or confidential information. Don't equate no-training with local processing or zero retention. Fail closed.
+2. **Unknown task kinds are `private-code`.** Unknown or unclassified tasks never bypass privacy restrictions.
+3. **`may-train` providers are off by default.** They stay disabled unless the learner explicitly changes the configuration, and requests are **never** routed to them when other providers fail.
+4. **Schemas and the visible "Why" are deferred** to a later milestone. M1 = provider abstraction, privacy routing, reliability, usage tracking, graceful fallback.
+
+## Target architecture
+
+```
+callers (unchanged) → core.askAI(kind, messages)
+                         │ M0: protectMessages (secrets → placeholders), audit
+                         ▼
+                 providers/router.js ── which data is this? (task policy + content check, fail closed)
+                         │              which providers may see it? (privacy classes + config)
+                         │              which of those are healthy and within limits right now?
+                         ▼  candidate chain, always ending with Ollama
+        providers/openai-compatible.js        providers/ollama.js
+        (Groq = a preset; others later)      (wraps ai.js; one model in the GPU)
+                         ▲
+   reliability.js (timeouts, retries + backoff, local limits) · health.js (checks, circuit breaker)
+   usage.js (local counters) · errors.js (one error type)
+```
+
+**Cost guard (code, not just docs):** a provider is used only if it is marked `cost: "free"` **and** has a key in `mentor/.env`; only allowlisted model names; on OpenRouter-style providers only `:free` model IDs; HTTP 402 (payment required) switches the provider off with "This provider wants payment. Kiritan never pays." Out of the box only Groq (if keyed) and Ollama exist.
+
+**Reliability:** per-provider timeouts; retries only for temporary errors (network, 5xx, 429 with a short wait) and **only before the first token** (no doubled answers), exponential backoff with jitter, at most 2, Stop always wins; local request/token windows plus the provider's limit headers; 429 pauses until retry-after, a daily cap pauses until local midnight; health checks at start and in the background while a provider is paused or down (60 s, backing off to 10 min), **only on free endpoints** (`/models`, `/api/tags`); a circuit breaker; the chain always ends with Ollama; `job-reset` (throw away a half answer, restart locally) stays.
+
+**Usage:** `logs/provider-usage.json` per local day and provider (requests, prompt/completion tokens, retries, fallbacks, rate-limit hits, errors by reason), Ollama included. Shown in the Today tab. Nothing is sent anywhere.
+
+## Modules: keep, wrap, change, add
+
+| Module | Plan |
+|---|---|
+| `privacy.js`, `audit.js`, `sandbox.js`, `guards.js`, `prompts.js`, `verify.js`, `exercises.js`, `teaching.js`, `cowork.js`, `planner.js`, `gitcoach.js`, `bridge.js`, `live.js`, `db.js` | **Keep unchanged.** They keep calling `askAI` / `talkToAI` the same way. (Step 3 may add a data-class tag at the few call sites that build requests; no logic change.) |
+| `ai.js` | **Keep**, wrapped by `providers/ollama.js` |
+| `cloud.js` | **Keep as a thin compatibility layer** (`createGroq`, `readApiKey`, `CloudError` …) for the benchmark and old tests; its insides move into the adapter |
+| `core.js` | **Change:** `chooseBrain`, `cloudReady`, `cloudFailed`, `askCloud`, the usage counters and `checkCloud` delegate to the router, registry and usage modules. `askAI`'s signature, M0 privacy and audit stay; audit records gain provider, data class and privacy class |
+| `app/main.js`, `app/renderer.js` | **Change:** per-provider usage in Today; the provider and its privacy class in the job label |
+| `DEFAULT_CONFIG` (`core.js`) | **Add** `providers` + `privacy` sections. Steps 1–2 reproduce today's behavior exactly; Step 3 switches on decision 1 |
+| `bench/run.mjs`, `tests/helpers/fake-groq.js` | **Change** to use the registry and a generic fake OpenAI-compatible server (the old name keeps working) |
+| `providers/*` (about 6 files), new tests, this plan, `m1-baseline.md` | **New** |
+
+## Step checklist
+
+### Step 0: Baseline and tag check (2026-11-28)
+- [x] The learner tagged `m0` (annotated tag → `d087505`, = HEAD; working tree clean). Checked with read-only Git only.
+- [x] Full baseline measured ([m1-baseline.md](m1-baseline.md)): the same as the final M0 baseline (255 unit; 9 suites / 150 checks; VS Code 8; real database 8), with the code suite counted from a rerun at the default window size (finding 5)
+- [x] This plan written; the learner's decisions recorded
+- [x] `m0-report.md` corrected: M1's scope comes from the Kiritan 2.0 roadmap and the learner's M1 requirements, not from PLAN.md
+
+### Step 0: what I found (inspection for decision 1)
+1. **Every typed question carries private code today.** `askQuestion` (core.js) attaches the file open in VS Code, or else the file changed most recently, plus its check results, editor facts and terminal output when there are some. Explain, Teach, Guided, Hint, Problem, Debug, Pair, review and all Code-with-me kinds carry code too. **So under decision 1, no request Kiritan makes today is `general`, and Groq would receive nothing** until a deliberate "general question" path exists. This is an open decision for Step 3 (below).
+2. **24 task kinds** appear in the code (`kind: "…"`), not the 23 I estimated in the proposal; some are activity events, not AI calls. Step 3 builds the policy table from the real `askAI` call sites, with a test that fails if a kind reaches the router unclassified (and it's `private-code` anyway, decision 2).
+3. **A project plan sends the project's file list** (`planner.js`, up to 60 paths) and the goal, which may be a business idea. Plans are `private-code`.
+4. `mentor/config.json` has no `cloud` section, so today's defaults apply (Groq on when keyed). **Until Step 3, code still goes to Groq exactly as before**, because Steps 1–2 change no behavior. The learner can keep everything local in the meantime with `"cloud": { "enabled": false }` in `config.json`; the window tests read that same file, so the cloud suite would then fail until tests get their own setting.
+5. **The window tests share the learner's saved window size** (`mentor/cache/window.json`, like the shared localStorage already noted in CLAUDE.md). The real window had been narrowed to 381 px since M0, so the code suite's "Accept is on screen without scrolling" check failed in the full pass and passed at the default size. This was already there before M1; it's not an M1 regression. Two small fixes are proposed for the learner's approval (Open decisions, item 2).
+
+### Step 1: Extract the OpenAI-compatible adapter (no behavior change)
+- [ ] `providers/openai-compatible.js`: streaming (SSE), `<think>` stripping, error mapping, rate-limit headers, `reasoning_effort` fallback, key kept inside and redacted from errors
+- [ ] Groq becomes a preset with exactly today's behavior; `cloud.js` becomes the thin layer
+- [ ] Generic fake OpenAI-compatible server for tests (401 / 402 / 429 + retry-after / 5xx / timeouts / broken streams / headers / slow first token)
+- [ ] Baseline must match Step 0 (plus the new unit tests)
+
+### Step 2: Ollama adapter, registry, router with today's rules (no behavior change)
+- [ ] `providers/ollama.js` (wraps `ai.js`), `providers/registry.js`, `providers/router.js` reproducing `chooseBrain` exactly
+- [ ] A test-wide guard: any network request to a non-local address under `node --test` fails the test
+- [ ] Baseline must match Step 1
+
+### Step 3: Privacy classes and task routing (decision 1 switches on)
+- [ ] Data classes per task (from the real call sites), content check (`looksLikeCode`, file paths, M0 secret patterns), unknown → `private-code`
+- [ ] Router: `private-code` and `screen` → `local` only; `general` → `local` or `no-training`; `may-train` never unless the learner's config allows it, and never as a fallback
+- [ ] Audit: `route.blocked-by-privacy`, plus provider / data class / privacy class on `ai.request` (labels only, never content)
+- [ ] Measure Code with me, builds and plans on gemma3:4b (speed, context fit). If something doesn't fit, report it; don't cut silently
+- [ ] Update the tests whose expectations the policy changes, and list every changed check
+
+### Step 4: Reliability
+- [ ] Retries with backoff and jitter (before the first token only), local limit windows, 429 / daily-cap pauses, health checks on free endpoints, circuit breaker, 402 cost guard
+- [ ] Fake timers in tests; no real waiting, no real quota
+
+### Step 5: Local usage per provider
+- [ ] `logs/provider-usage.json`, the Today tab (look at the screenshots), audit-friendly counters only
+
+### Step 6: Drills, docs, final baseline (the learner tags `m1`)
+- [ ] Drill: every cloud provider down → Ollama answers
+- [ ] Drill: Ollama down too → sandbox runs, exercise tests, live comments, secret scan, audit, SQL checks and Git-coach safety checks still work; AI features say why they can't answer
+- [ ] `docs/m1-report.md`, security.md update (provider privacy classes), README, CLAUDE.md
+- [ ] Full baseline; the learner commits and tags `m1`
+
+## Open decisions (for the learner, before Step 3)
+
+1. **A deliberate path for general questions (from finding 1).** Without one, decision 1 means Groq is never used.
+   - **Option 1 (my recommendation):** an explicit "General question: send **no** code" choice in the ask box. The question goes alone (no file, selection, terminal or editor facts); the content check still keeps it local if it contains code, file paths or secret-like text; the label says it may go to Groq (no training; may be kept up to 30 days). The default stays "about my code" (local), so it's opt-in per question and fails closed.
+   - **Option 2:** keep everything local in M1. Groq stays configured but unused.
+   - Either way, the content check **cannot recognize confidential prose** (a business idea, a client's name). Only the learner can decide that a question is general.
+2. **The window-size findings (Step 0 finding 5)**, both small and outside the provider work:
+   - **Test isolation:** window tests get their own `window.json` (for example a test-only cache folder passed by `cdp.mjs`), so the learner's window size never changes a test result and the tests never overwrite it.
+   - **UI:** when a proposal appears, scroll its Accept / Reject buttons into view, so they're visible at any window width. Then look at a screenshot at 381 px and at 460 px.
+   - Proposed timing: a separate small fix before Step 1, or folded into Step 1. The learner decides.
+
+## $0 check
+
+| Item | Cost |
+|---|---|
+| Ollama (local models) | free, runs on the laptop |
+| Groq free tier (about 1,000 requests/day, 8,000 tokens/minute per model) | free, no card needed |
+| New dependencies | none planned (built-in `fetch`) |
+| Usage tracking | local JSON, no monitoring service |
+| Tests | fakes only; the benchmark is opt-in and sends only its own sample code |
+| Health checks | free endpoints (`/models`, `/api/tags`), no chat tokens |

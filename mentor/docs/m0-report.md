@@ -63,6 +63,6 @@ This is the short version; the full list is in [security.md](security.md).
 
 ## Next
 
-1. **You:** commit Steps 6–7, then tag `m0` (commands in the final message).
-2. **Then M1** (from [PLAN.md](PLAN.md)): providers + schemas. T3 research and a trusted test harness stay planned follow-ups.
+1. **You:** commit Steps 6–7, then tag `m0` (done: the annotated tag `m0` points to `d087505`).
+2. **Then M1:** providers, privacy routing and reliability, from the Kiritan 2.0 roadmap and your M1 requirements (not from PLAN.md). Schemas and the visible "Why" moved to a later milestone. Plan: [m1-plan.md](m1-plan.md). T3 research and a trusted test harness stay planned follow-ups.
 3. **Your learning track:** back to the JavaScript lessons (`hello.js` still has `print`), then the shop API project.

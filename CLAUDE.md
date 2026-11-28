@@ -136,6 +136,12 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
   - Wording: Node's permission model is a **seat belt, never a security boundary**. Label protections as prevention / detection / mitigation / fail closed. Sandbox-reported test results are never called "verified".
   - **Never execute AI-generated Python** until T3 (AppContainer + Job Object) or other tested OS isolation exists.
   - Never write a test count before running the tests (it happened once in Step 0 and was corrected before reporting).
+- **Kiritan 2.0 / M1 "Providers, Privacy Routing & Reliability" (approved 2026-11-28): follow `mentor/docs/m1-plan.md` one step at a time, report after each step, and wait for the learner's OK.** M0 is tagged `m0` (= `d087505`). Numbers: `mentor/docs/m1-baseline.md`.
+  - **$0 hard budget:** no paid API, hosting, subscription or card. If a feature needs one, propose a free alternative or defer it, and never silently add a cost.
+  - **Decision 1, strict:** private code, files, diffs, terminal, editor context and screen stay on Ollama. Groq (`no-training`, which is never "local" or "zero retention") gets only general questions with no code. Fail closed.
+  - Unknown kinds = `private-code`. `may-train` providers are off by default and never a fallback. Schemas + visible "Why" are deferred.
+  - Every typed question attaches a file today, so a deliberate "general question" path is a Step 3 decision for the learner.
+  - Tests use fakes only, never real quota. Never weaken privacy for availability.
 - After changing any UI, look at a screenshot from the e2e test. A test once passed while the evidence bar was invisible.
 - **Roadmap for evolving Kiritan: `mentor/docs/PLAN.md`** (audit, principles, phases 1–8, open decisions). Follow its phase order and update its status as phases finish. Core principle: code verifies, AI explains.
 - It's also their long-term portfolio project. In later phases they extend it themselves (React dashboard, database, tests, mobile).
