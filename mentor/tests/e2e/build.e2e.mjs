@@ -74,7 +74,9 @@ SAY: Your server can start now.`;
 
 const ollama = await startFakeOllama();
 const groq = await startFakeGroq();
-groq.respond = (body) => {
+// M1 Step 3: plans, build steps, reviews and commit messages are private, so the LOCAL model (fake Ollama) answers.
+// Groq is still set up (with a key) to prove it gets nothing (checked at the end).
+ollama.respond = (body) => {
   const prompt = body.messages.at(-1).content;
   if (/PROJECT: a short-kebab-case-name/.test(prompt)) return PLAN;
   if (/Now write ONLY step/.test(prompt)) return STEP1;
@@ -177,6 +179,7 @@ try {
   check(true, "a .gitignore (node_modules, .env) is proposed for you to accept");
   await app.screenshot(path.join(out, "e2e-build-git.png"));
 
+  check(groq.requests.filter((r) => r.path.endsWith("/chat/completions")).length === 0, "M1 Step 3: Groq received nothing (plans, build steps and commit messages stayed on this laptop)");
   check(app.pageErrors.length === 0, `no errors in the window${app.pageErrors.length ? `: ${app.pageErrors.join(" | ")}` : ""}`);
 } catch (err) {
   failed = true;

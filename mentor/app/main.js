@@ -392,10 +392,15 @@ ipcMain.handle("mentor:speech-speed", (_event, value) => {
   return speechSpeed;
 });
 ipcMain.handle("mentor:explain-problem", () => { mentor.explainCurrentProblem(); });
-ipcMain.handle("mentor:ask", (_event, question) => {
+ipcMain.handle("mentor:ask", (_event, question, options) => {
   const text = String(question ?? "").slice(0, 2000);
-  if (!teacher.routeQuestion(text)) mentor.ask(text); // "teach me loops" opens Teach mode
+  // M1 Step 3: only an explicit true counts as "general, no code" (per question); anything else stays local.
+  const general = options?.general === true;
+  if (!teacher.routeQuestion(text)) mentor.ask(text, { general }); // "teach me loops" opens Teach mode (no AI)
 });
+// M1 Step 3: where a question would go, shown under the ask box before you send it (no AI call, nothing sent).
+ipcMain.handle("mentor:preview-route", (_event, question, options) =>
+  mentor.previewRoute(String(question ?? "").slice(0, 2000), { general: options?.general === true }));
 // Every Teach / Pair / Debug / hint button goes through here.
 // Code with me: request / accept / reject / undo / gate (answers come back as "proposal" events).
 // Plan a project / Commit coach / explain a live comment (Phase 4.6).

@@ -84,9 +84,11 @@
 
       <form id="ask-form" class="ask">
         <input id="ask-input" placeholder="Ask Kiritan anything..." autocomplete="off" maxlength="2000">
+        <button type="button" id="btn-general" class="general" aria-pressed="false" title="General question, no code: only this question is sent, with nothing attached. If it passes the privacy checks it may go to Groq. Turns itself off after you send.">🌐</button>
         <button type="button" id="btn-mic" class="mic" title="Checking for a speech recognizer...">🎤</button>
         <button type="submit">Ask</button>
       </form>
+      <div id="ask-destination" class="ask-destination" aria-live="polite" title="Where your next question goes, decided by the privacy rules before anything is sent">💻 Stays on this laptop (Ollama).</div>
 
       <div id="code-row" class="code-row hidden" title="Code with me: Kiritan writes, code checks it, you accept or reject. Nothing changes before you accept.">
         <button id="btn-code-fix" title="Fix the problems in the open file (VS Code's errors, the code reader, failing tests)">🔧 Fix my code</button>

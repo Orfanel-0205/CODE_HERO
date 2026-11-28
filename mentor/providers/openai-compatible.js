@@ -111,11 +111,12 @@ export function createThinkFilter({ onVisible, onThinking }) {
  *                     or "max_completion_tokens" (Groq)
  *   reasoningEffort   (model, effort) => value | undefined: which models accept reasoning_effort
  *   usageOf           (streamEvent) => usage | undefined: where the provider reports token counts
+ *   privacy           its privacy class ("no-training", "may-train"; default "unknown" = never used, M1 Step 3)
  * chat() streams the answer like ai.chat() does and throws CloudError when the provider can't help.
  */
 export function createOpenAICompatible({
   id, label = id, baseUrl, apiKey, fetchImpl = fetch,
-  answerLengthParam = "max_tokens", reasoningEffort = () => undefined, usageOf = (json) => json.usage,
+  answerLengthParam = "max_tokens", reasoningEffort = () => undefined, usageOf = (json) => json.usage, privacy = "unknown",
 } = {}) {
   if (!id || !baseUrl) throw new Error("A provider needs an id and a baseUrl");
   if (!apiKey) throw new Error(`No ${label} key`);
@@ -151,6 +152,7 @@ export function createOpenAICompatible({
   return {
     provider: id,
     label,
+    privacy,
 
     async listModels({ signal } = {}) {
       const res = await request("/models", { method: "GET" }, signal);

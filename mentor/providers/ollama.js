@@ -11,6 +11,7 @@ export function createOllama({ url, client = ai } = {}) {
     provider: "ollama",
     label: "Ollama",
     local: true,
+    privacy: "local", // M1 Step 3: the only provider that may receive private code and screen text
     listModels: () => client.listModels(base()),
     show: (model) => client.show(base(), model),
     load: (model, keepAlive) => client.load(base(), model, keepAlive),

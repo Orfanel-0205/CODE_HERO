@@ -118,14 +118,16 @@ async function setup(t) {
   return { mentor, teacher, coworker, events, write, root, logDir, saved, chatBodies, latest };
 }
 
-test("a review of a file full of secrets: Groq gets ONLY placeholders, and nothing reaches the logs", async (t) => {
+test("a review of a file full of secrets: the local model gets ONLY placeholders, Groq gets nothing, nothing reaches the logs", async (t) => {
   const { mentor, write, saved, chatBodies, events } = await setup(t);
   const file = write("projects/shop/config.js", PROJECT_CODE);
   assert.equal(scanSecrets(PROJECT_CODE).length >= 15, true, "every planted secret is recognizable");
   await mentor.reviewFile(file);
-  const sent = chatBodies(groq);
-  assert.ok(sent.length > 0, "Groq was asked");
-  assert.deepEqual(leaked(sent), [], "no planted secret reached Groq");
+  // M1 Step 3: a review is private code, so it's answered on this laptop (before: Groq was asked).
+  assert.equal(chatBodies(groq), "", "Groq received nothing");
+  const sent = chatBodies(ollama);
+  assert.ok(sent.length > 0, "the local model was asked");
+  assert.deepEqual(leaked(sent), [], "no planted secret reached the local model either (M0: placeholders for every AI)");
   assert.match(sent, /⟦REDACTED:groq-key#1⟧/);
   assert.match(sent, /Privacy rule: text like/, "the prompt says what placeholders are");
   const job = events.filter((e) => e.type === "job-done").at(-1).data;
@@ -134,21 +136,31 @@ test("a review of a file full of secrets: Groq gets ONLY placeholders, and nothi
   assert.deepEqual(leaked(await saved()), [], "no planted secret in any saved file");
 });
 
-test("Groq down → Ollama answers: the LOCAL request gets placeholders too; a pasted secret in a question is hidden everywhere", async (t) => {
+// M1 Step 3: before, this test made Groq fail (500) so the question fell back to Ollama. Now a question with your
+// code context never goes to Groq, and even a question you mark "general" stays local when it contains a secret.
+test("a pasted secret in a question: the LOCAL request gets placeholders; marked 'general', it still stays local, and the block is audited", async (t) => {
   const { mentor, write, saved, chatBodies } = await setup(t);
   write("projects/shop/config.js", PROJECT_CODE);
-  groq.fail = { status: 500 };
-  await mentor.ask(`why does my key ${F.groq} and my password ${F.password} not work?`);
-  assert.ok(chatBodies(ollama).length > 0, "Ollama answered");
-  assert.deepEqual(leaked(chatBodies(ollama)), [], "no planted secret reached Ollama");
-  assert.deepEqual(leaked(chatBodies(groq)), [], "nor Groq (it was asked first)");
-  assert.deepEqual(leaked(await saved()), [], "the question title in the log is hidden too");
+  const question = `why does my key ${F.groq} and my password ${F.password} not work?`;
+  await mentor.ask(question);
+  assert.ok(chatBodies(ollama).length > 0, "the local model answered");
+  assert.deepEqual(leaked(chatBodies(ollama)), [], "no planted secret reached the local model");
+
+  const localBefore = chatBodies(ollama).length;
+  await mentor.ask(question, { general: true });
+  assert.ok(chatBodies(ollama).length > localBefore, "marked general, but the secret check kept it on this laptop");
+  assert.equal(chatBodies(groq), "", "Groq received nothing at all");
+  assert.deepEqual(leaked(chatBodies(ollama)), [], "still only placeholders");
+  const files = await saved();
+  assert.deepEqual(leaked(files), [], "the question title in the log is hidden too");
+  assert.match(files, /"type":"route\.blocked-by-privacy"[^\n]*"why":"secret"/, "the audit log says a general question was kept local because of a secret (a label, never the value)");
 });
 
 test("a provider error that echoes a secret: hidden in the window, the fallback note and the logs", async (t) => {
   const { mentor, events, saved } = await setup(t);
   groq.fail = { status: 400, message: `Invalid value near '${F.openai}' and ${FAKE_KEY}` };
-  await mentor.ask("what is a loop?");
+  await mentor.ask("what is a loop?", { general: true }); // M1 Step 3: only a general question reaches Groq
+  assert.ok(groq.requests.filter((r) => r.path.endsWith("/chat/completions")).length >= 1, "Groq really was asked (and echoed the secrets); a 400 is retried once without reasoning_effort");
   const visible = JSON.stringify(events);
   assert.match(visible, /Groq refused the request/, "the error is still explained");
   assert.deepEqual(leaked(visible), []);
@@ -191,7 +203,8 @@ test("Code with me: a proposal with a placeholder is BLOCKED everywhere; 'Move i
   write("projects/shop/package.json", '{ "name": "shop" }\n');
   const file = write("projects/shop/server.js", `const key = "${F.groq}";\nconsole.log("start");\n`);
   // The fake AI does what a real one does: it copies the placeholder it was given back into the code.
-  groq.respond = (body) => {
+  // (M1 Step 3: code tasks are answered by the local model.)
+  ollama.respond = (body) => {
     const placeholder = body.messages.at(-1).content.match(/⟦REDACTED:groq-key#\d+⟧/)?.[0] ?? "(no placeholder?)";
     return `PLAN: Print a clearer message.\nFILE: projects/shop/server.js\n\`\`\`js\nconst key = "${placeholder}";\nconsole.log("server started");\n\`\`\`\nSAY: Clearer message.`;
   };
@@ -200,7 +213,8 @@ test("Code with me: a proposal with a placeholder is BLOCKED everywhere; 'Move i
   coworker.request({ kind: "fix", file });
   await waitFor(() => latest(), 5000, "proposal");
   const p = latest();
-  assert.deepEqual(leaked(chatBodies(groq)), [], "the AI never saw the key");
+  assert.deepEqual(leaked(chatBodies(ollama)), [], "the AI never saw the key");
+  assert.equal(chatBodies(groq), "", "and Groq received nothing");
   assert.ok(p.blocked, "blocked");
   assert.deepEqual(p.blocked.files, ["projects/shop/server.js"]);
   assert.deepEqual(leaked(JSON.stringify(p)), [], "the diff in the window masks the real key (the removed line comes from your file)");

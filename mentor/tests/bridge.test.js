@@ -3,6 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -12,6 +13,7 @@ import { startBridge } from "../bridge.js";
 import { startFakeOllama, lastUserMessage } from "./helpers/fake-ollama.js";
 import { makeMentor, waitFor, sleep } from "./helpers/mentor-setup.js";
 import { HELLO_WITH_PRINT } from "./helpers/incident.js";
+import { networkGuard } from "./helpers/network-guard.mjs";
 
 let fake;
 test.before(async () => { fake = await startFakeOllama(); });
@@ -78,18 +80,49 @@ test("security: no token, a wrong token, browsers, a wrong host and huge request
   assert.equal(health.body.app, "kiritan");
 });
 
-test("the bridge only listens on 127.0.0.1", async (t) => {
+// One HTTP request: did it reach a server, and if not, exactly how did it fail?
+function probe(host, port, timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    const req = http.request({ host, port, path: "/health", timeout: timeoutMs }, (res) => { res.resume(); resolve({ reached: true }); });
+    req.on("error", (err) => resolve({ reached: false, code: err.code }));
+    req.on("timeout", () => { req.destroy(); resolve({ reached: false, code: "TIMEOUT" }); });
+    req.end();
+  });
+}
+
+// What Windows itself says is LISTENING on a port (local addresses), from netstat.
+function listeningAddresses(port) {
+  const lines = ["TCP", "TCPv6"].flatMap((proto) => execFileSync("C:\\Windows\\System32\\NETSTAT.EXE", ["-ano", "-p", proto], { encoding: "utf8" }).split(/\r?\n/));
+  return lines.map((l) => l.trim().split(/\s+/)).filter((cols) => cols.length >= 5 && cols[3] === "LISTENING" && cols[1].endsWith(`:${port}`)).map((cols) => cols[1]);
+}
+
+// M1 Step 2 review (the learner): a refused connection alone could be a false positive: the network guard, a
+// firewall, or the old 1 s timeout (Windows takes about 2 s to report a refusal; the old test always "passed" on its
+// timeout). So this checks the bridge's real listening address, and that the probe CAN see a server that listens.
+test("the bridge only listens on 127.0.0.1 (checked with Windows' own view, a positive control, and a real refusal)", async (t) => {
   const { bridge } = await setup(t);
-  const addresses = Object.values(os.networkInterfaces()).flat().filter((a) => a && a.family === "IPv4" && !a.internal);
-  for (const a of addresses.slice(0, 2)) {
-    const reached = await new Promise((resolve) => {
-      const req = http.request({ host: a.address, port: bridge.port, path: "/health", timeout: 1000 }, () => resolve(true));
-      req.on("error", () => resolve(false));
-      req.on("timeout", () => { req.destroy(); resolve(false); });
-      req.end();
-    });
-    assert.equal(reached, false, `reachable on ${a.address}`);
+  const blockedBefore = networkGuard.blocked.length;
+
+  // 1. Windows' own view: the bridge's port is listening on 127.0.0.1, and on no other address (not 0.0.0.0 or [::]).
+  if (process.platform === "win32") {
+    assert.deepEqual(listeningAddresses(bridge.port), [`127.0.0.1:${bridge.port}`], "netstat shows the bridge on 127.0.0.1 only");
   }
+  assert.deepEqual(await probe("127.0.0.1", bridge.port), { reached: true }, "the bridge really is running on that port");
+
+  const addresses = Object.values(os.networkInterfaces()).flat().filter((a) => a && a.family === "IPv4" && !a.internal).map((a) => a.address);
+  if (!addresses.length) return t.skip("no network address right now: only the netstat check ran");
+  // 2. Positive control: a server that DOES listen on every address is reachable through this laptop's own address,
+  //    so nothing (firewall, guard) would hide a bridge that listened there by mistake.
+  const control = http.createServer((req, res) => res.end("control"));
+  await new Promise((resolve) => control.listen(0, "0.0.0.0", resolve));
+  t.after(() => new Promise((resolve) => control.close(resolve)));
+  for (const address of addresses.slice(0, 2)) {
+    assert.deepEqual(await probe(address, control.address().port), { reached: true }, `the probe can reach a listening server on ${address}`);
+    // 3. The bridge on that address: Windows REFUSES the connection (nothing listens there), not a timeout.
+    assert.deepEqual(await probe(address, bridge.port), { reached: false, code: "ECONNREFUSED" }, `the bridge isn't listening on ${address}`);
+  }
+  // 4. The network guard didn't step in (these are this machine's own addresses).
+  assert.equal(networkGuard.blocked.length, blockedBefore, "the network guard didn't block anything here");
 });
 
 // ---------- Editor awareness ----------

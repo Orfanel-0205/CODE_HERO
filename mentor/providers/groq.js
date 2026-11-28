@@ -16,6 +16,9 @@ export const GROQ = {
   label: "Groq",
   baseUrl: GROQ_URL,
   keyEnv: "GROQ_API_KEY",            // the line in mentor/.env
+  // M1 Step 3: Groq's docs say it doesn't train on API data, but it may keep it up to 30 days (unless Zero Data
+  // Retention is on), and its own pages describe retention inconsistently. So: "no-training", never "local".
+  privacy: "no-training",
   answerLengthParam: "max_completion_tokens",
   reasoningEffort: reasoningFor,
   usageOf: (json) => json.x_groq?.usage ?? json.usage,

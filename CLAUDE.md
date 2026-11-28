@@ -152,6 +152,15 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
     - `providers/ollama.js` is Ollama with the cloud clients' shape. `providers/registry.js` builds the providers from `config.cloud` + `.env`. An unknown provider name means no cloud provider (fail closed, one warning).
     - `providers/router.js` has `chooseRoute()` and `LOCAL_ONLY_KINDS`. `chooseBrain()` delegates and adds `provider`.
     - `core.js` has `mentor.providers` and `mentor.ollama`, and no direct `ai.*` model calls.
+  - **Step 3 (done 2026-11-29; the privacy policy is ON):**
+    - `providers/policy.js` defines the data classes (`screen` / `private-code` / `general`), `classifyRequest()` (fails closed), `mayReceive()`, and the general-question content checks (shape, attachment blocks, secrets including plain-words ones, terminal output, paths/links, emails, code, length).
+    - Only kind `general` with an explicit per-question opt-in (`mentor.ask(q, { general: true })`, the 🌐 toggle) can go to Groq. Everything else, including unknown kinds, stays on Ollama.
+    - The `askAI` backstop reclassifies right before sending and audits `route.blocked-by-privacy`. `previewRoute()` feeds the destination line under the ask box.
+    - Provider classes: Ollama `local`, Groq `no-training`, an undeclared class `unknown` (never used). `config.privacy.mayTrainProviders` is false by default.
+    - Ollama is now preloaded at start even when Groq is keyed.
+    - Tests that need Groq must ask general questions. Code tasks in tests get their answers from the fake **Ollama**, and many tests check that Groq got nothing.
+    - **gemma3:4b measured:** context fits, but plans are weak and fixes need review (`m1-baseline.md`).
+    - **Pre-existing M0 limit:** a password typed as plain words in a NORMAL question reaches the local model and the daily log (never Groq). A follow-up is proposed.
   - **The test network guard:** `npm test` loads `tests/helpers/network-guard.mjs` through `--import`.
     - A connection to a non-local address fails the test, even when the code swallows the error. "Local" means loopback plus this machine's own addresses (the bridge test needs that).
     - Running a single file needs `node --test --import ./tests/helpers/network-guard.mjs tests/x.test.js`.

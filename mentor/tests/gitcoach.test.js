@@ -38,7 +38,9 @@ async function setup(t) {
   fs.writeFileSync(envFile, `GROQ_API_KEY=${FAKE_KEY}\n`);
   groq.requests.length = 0;
   groq.fail = null;
-  groq.respond = () => "MESSAGE: feat(products): add list route\nWHY: It says what changed, in the imperative mood.\nSAY: Here's a commit message.";
+  ollama.requests.length = 0;
+  // M1 Step 3: a diff is private code, so the LOCAL model (the fake Ollama) writes the commit message.
+  ollama.respond = () => "MESSAGE: feat(products): add list route\nWHY: It says what changed, in the imperative mood.\nSAY: Here's a commit message.";
   const config = loadConfig({ ollamaUrl: ollama.url, watchFolders: ["lessons", "projects"], cloud: { url: groq.url } }, { file: null });
   const mentor = new Mentor({ config, root, logDir: path.join(root, "logs"), envFile });
   new Teacher(mentor);
@@ -121,7 +123,7 @@ test("a leaked key and an untracked .env: DANGER warnings with fixes, no commit 
   assert.ok(!texts.includes(LEAKED), "the warning never shows the key");
   assert.ok(!view.commands.some((c) => c.startsWith("git commit")), "no commit command until the secrets are fixed");
   assert.match(view.explanation, /Fix the warnings first/);
-  assert.ok(!JSON.stringify(groq.requests).includes(LEAKED), "the key was removed before anything went to the AI");
+  assert.ok(!JSON.stringify(groq.requests).includes(LEAKED) && !JSON.stringify(ollama.requests).includes(LEAKED), "the key was removed before anything went to ANY AI (local or cloud)");
   const gitignore = last("proposal");
   assert.equal(gitignore.files[0].label, "projects/shop/.gitignore");
 });
@@ -142,7 +144,8 @@ test("safe changes: a Conventional Commits message, and the exact git add / git 
   assert.deepEqual(view.warnings, []);
   assert.equal(view.message, "feat(products): add list route");
   assert.deepEqual(view.commands, ["git add src/server.js", 'git commit -m "feat(products): add list route"']);
-  assert.match(groq.requests.at(-1).body.messages.at(-1).content, /api\/products/, "the message is based on the real diff");
+  assert.match(ollama.requests.filter((r) => r.path === "/api/chat").at(-1).body.messages.at(-1).content, /api\/products/, "the message is based on the real diff");
+  assert.equal(groq.requests.filter((r) => r.path.endsWith("/chat/completions")).length, 0, "M1 Step 3: the diff never went to Groq");
 });
 
 test("after you accept a change in a repository, a gentle reminder to commit (not more than every 10 minutes)", async (t) => {

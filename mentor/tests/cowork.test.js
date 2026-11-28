@@ -1,5 +1,7 @@
 // Phase 4.5: Code with me. Kiritan writes code; code checks it; nothing changes until you accept.
 // Fake Groq + fake Ollama, a temporary CODE_HERO folder. The real lesson 01 is copied in for the lessons tests.
+// M1 Step 3: code tasks are private code, so the LOCAL model (the fake Ollama) writes every proposal, and every test
+// checks at the end that Groq received no chat request at all (Groq is still set up, with a key, to prove it).
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -23,6 +25,8 @@ const answerWith = (files, plan = "Changed - to + in add.", say = "add now adds.
 
 let ollama;
 let groq;
+const groqChats = () => groq.requests.filter((r) => r.path.endsWith("/chat/completions"));
+const ollamaChats = () => ollama.requests.filter((r) => r.path === "/api/chat");
 test.before(async () => {
   ollama = await startFakeOllama();
   groq = await startFakeGroq();
@@ -65,6 +69,7 @@ async function setup(t, { withLesson = false, cloud = true } = {}) {
   t.after(async () => {
     await mentor.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
+    assert.equal(groqChats().length, 0, "M1 Step 3: Groq never received a code task (your code stays on this laptop)");
   });
   const proposals = () => events.filter((e) => e.type === "proposal").map((e) => e.data);
   const latest = () => proposals().at(-1);
@@ -120,21 +125,22 @@ test("parser (build steps): teaching NOTES per file, PACKAGES to install, and ho
   assert.deepEqual(parseCodeProposal("PACKAGES: none\nSAY: ok", null).packages, []);
 });
 
-test("fix in projects/: Groq writes it, it's checked, NOTHING changes until Accept; Undo restores it", async (t) => {
+test("fix in projects/: the local model writes it (never Groq), it's checked, NOTHING changes until Accept; Undo restores it", async (t) => {
   const { coworker, write, latest, done } = await setup(t);
   const file = write("projects/calc/math.js", BUGGY);
-  groq.respond = () => answerWith([["projects/calc/math.js", FIXED]]);
+  ollama.respond = () => answerWith([["projects/calc/math.js", FIXED]]);
   assert.deepEqual(coworker.request({ kind: "fix", file }), { ok: true });
   await waitFor(() => latest(), 5000, "proposal");
   const p = latest();
   assert.equal(p.status, "pending");
-  assert.equal(p.model, "☁ gpt-oss-120b");
+  assert.equal(p.model, "gemma3:4b", "M1 Step 3: written on this laptop (before: ☁ gpt-oss-120b)");
   assert.deepEqual(p.files[0].stats, { added: 1, removed: 1 });
   assert.ok(p.checks.every((c) => c.ok), JSON.stringify(p.checks));
   assert.match(p.checks.at(-1).label, /Syntax checked \(not run\)/, "project code is never run automatically");
   assert.equal(fs.readFileSync(file, "utf8"), BUGGY, "your file is untouched before you accept");
   assert.match(done()[0].summary, /add now adds/);
-  assert.equal(groq.requests.filter((r) => r.path.endsWith("/chat/completions")).length, 1);
+  assert.equal(ollamaChats().length, 1, "one request, to the local model");
+  assert.equal(groqChats().length, 0, "and none to Groq");
 
   assert.equal(coworker.handle("accept", { id: p.id }).ok, true);
   assert.equal(fs.readFileSync(file, "utf8"), FIXED, "accepted: written");
@@ -148,7 +154,7 @@ test("fix in projects/: Groq writes it, it's checked, NOTHING changes until Acce
 test("Reject changes nothing; a broken proposal is flagged and can't be accepted by voice", async (t) => {
   const { coworker, write, latest } = await setup(t);
   const file = write("projects/calc/math.js", BUGGY);
-  groq.respond = () => answerWith([["projects/calc/math.js", "function add(a, b) {\n  return a + ;\n}\n"]]);
+  ollama.respond = () => answerWith([["projects/calc/math.js", "function add(a, b) {\n  return a + ;\n}\n"]]);
   coworker.request({ kind: "fix", file });
   await waitFor(() => latest(), 5000, "proposal");
   assert.equal(latest().ok, false);
@@ -171,7 +177,7 @@ test("write tests: the new tests really run in a temporary copy; the test file o
     'test("is a function", () => assert.equal(typeof add, "function"));',
     "",
   ].join("\n");
-  groq.respond = () => answerWith([["projects/calc/math.test.js", tests]], "Three tests for add.", "Here are tests for add.");
+  ollama.respond = () => answerWith([["projects/calc/math.test.js", tests]], "Three tests for add.", "Here are tests for add.");
   coworker.request({ kind: "tests", file });
   await waitFor(() => latest(), 15000, "proposal");
   const p = latest();
@@ -179,7 +185,7 @@ test("write tests: the new tests really run in a temporary copy; the test file o
   assert.equal(p.files[0].isNew, true);
   assert.match(p.checks.at(-1).label, /2 passing, 1 failing.*your code has a bug or the test is wrong/, p.checks.at(-1).label);
   assert.ok(!fs.existsSync(path.join(root, "projects/calc/math.test.js")), "not created before Accept");
-  const prompt = groq.requests.at(-1).body.messages.at(-1).content;
+  const prompt = ollamaChats().at(-1).body.messages.at(-1).content;
   assert.match(prompt, /FILE: projects\/calc\/math\.test\.js/);
   coworker.handle("accept", { id: p.id });
   assert.ok(fs.existsSync(path.join(root, "projects/calc/math.test.js")));
@@ -189,11 +195,11 @@ test("lessons rule: in lessons/ she asks first (no AI call); 'write it anyway' w
   const { coworker, mentor, events, latest, root } = await setup(t, { withLesson: true });
   const file = path.join(root, "lessons/phase-1-javascript/01-hello/hello.js");
   const solution = fs.readFileSync(path.join(ROOT, "mentor/tests/fixtures/solutions/hello.js"), "utf8");
-  groq.respond = () => answerWith([["lessons/phase-1-javascript/01-hello/hello.js", solution]], "Replaced print with console.log.", "Now it prints.");
+  ollama.respond = () => answerWith([["lessons/phase-1-javascript/01-hello/hello.js", solution]], "Replaced print with console.log.", "Now it prints.");
   const result = coworker.request({ kind: "fix", file });
   assert.deepEqual(result, { ok: true, gated: true });
   assert.match(events.find((e) => e.type === "code-gate").data.message, /hint first, or should I write it/);
-  assert.equal(groq.requests.filter((r) => r.path.endsWith("/chat/completions")).length, 0, "no AI call before you decide");
+  assert.equal(groqChats().length + ollamaChats().length, 0, "no AI call before you decide");
 
   coworker.handle("gate", { answer: "write" });
   await waitFor(() => latest(), 20000, "proposal");
@@ -211,13 +217,13 @@ test("lessons rule: 'hint first' goes to the hint ladder instead", async (t) => 
   coworker.mentor.teacher.moreHelp = () => { hinted = true; };
   assert.equal(coworker.handle("gate", { answer: "hint" }).hint, true);
   assert.equal(hinted, true);
-  assert.equal(groq.requests.filter((r) => r.path.endsWith("/chat/completions")).length, 0);
+  assert.equal(groqChats().length + ollamaChats().length, 0);
 });
 
 test("safety: files outside the folder, secret files and other folders are never written", async (t) => {
   const { coworker, write, latest, done } = await setup(t);
   const file = write("projects/calc/math.js", BUGGY);
-  groq.respond = () => answerWith([
+  ollama.respond = () => answerWith([
     ["../../evil.js", "console.log('outside');\n"],
     [".env", "GROQ_API_KEY=stolen\n"],
     ["node_modules/x.js", "x\n"],
@@ -233,7 +239,7 @@ test("safety: files outside the folder, secret files and other folders are never
 test("stale protection: if your file changed after she wrote the proposal, Accept refuses to overwrite it", async (t) => {
   const { coworker, write, latest } = await setup(t);
   const file = write("projects/calc/math.js", BUGGY);
-  groq.respond = () => answerWith([["projects/calc/math.js", FIXED]]);
+  ollama.respond = () => answerWith([["projects/calc/math.js", FIXED]]);
   coworker.request({ kind: "fix", file });
   await waitFor(() => latest(), 5000, "proposal");
   fs.writeFileSync(file, `${BUGGY}// my new work\n`);
@@ -247,7 +253,7 @@ test("with VS Code connected: the proposal goes to VS Code, Accept is applied th
   const file = write("projects/calc/math.js", BUGGY);
   mentor.editorConnected = true;
   const start = await mentor.waitForEditorEvents(-1);
-  groq.respond = () => answerWith([["projects/calc/math.js", FIXED]]);
+  ollama.respond = () => answerWith([["projects/calc/math.js", FIXED]]);
   coworker.request({ kind: "fix", file });
   await waitFor(() => latest(), 5000, "proposal");
   const first = await mentor.waitForEditorEvents(start.seq, 1000);
@@ -282,7 +288,7 @@ test("your own project OUTSIDE CODE_HERO: allowed only through VS Code; new file
 
   mentor.editorConnected = true;
   const routes = "const router = require('express').Router();\nrouter.get('/', (req, res) => res.json([]));\nmodule.exports = router;\n";
-  groq.respond = () => answerWith([["backend/server.js", `${code}app.use('/api/products', require('./routes/products'));\n`], ["backend/routes/products.js", routes]], "Added a products router.", "Added products.");
+  ollama.respond = () => answerWith([["backend/server.js", `${code}app.use('/api/products', require('./routes/products'));\n`], ["backend/routes/products.js", routes]], "Added a products router.", "Added products.");
   assert.equal(coworker.request({ kind: "write", file, instruction: "add a products route" }).ok, true);
   await waitFor(() => latest(), 5000, "proposal");
   assert.deepEqual(latest().files.map((f) => f.isNew), [false, true]);
@@ -298,16 +304,17 @@ test("your own project OUTSIDE CODE_HERO: allowed only through VS Code; new file
   assert.equal(coworker.handle("accept", { id: latest().id }).ok, false, "without VS Code, an outside change can't be applied");
 });
 
-test("'write this' uses the comment on your cursor line; Groq down → the local model writes it", async (t) => {
+test("'write this' uses the comment on your cursor line; the local model writes it, even while Groq is up", async (t) => {
   const { coworker, mentor, write, latest } = await setup(t);
   const content = "// returns the biggest number in a list\n\nmodule.exports = {};\n";
   const file = write("projects/nums/max.js", content);
   mentor.setEditorContext({ file, content, languageId: "javascript", cursor: { line: 1, character: 3 }, diagnostics: [] });
-  groq.fail = { status: 429, retryAfter: "60" };
+  // M1 Step 3: before, this test made Groq fail (429) to see the local backup write it. Now Groq is up and still
+  // isn't asked: code always stays on this laptop (setup's final check: no Groq chat at all).
   ollama.respond = () => answerWith([["projects/nums/max.js", "function max(list) {\n  return Math.max(...list);\n}\n\nmodule.exports = { max };\n"]], "Wrote max.", "Here is max.");
   coworker.request({ kind: "write" });
   await waitFor(() => latest(), 5000, "proposal");
-  assert.equal(latest().model, "gemma3:4b", "the backup model wrote it");
+  assert.equal(latest().model, "gemma3:4b", "the local model wrote it");
   const prompt = ollama.requests.filter((r) => r.path === "/api/chat").at(-1).body.messages.at(-1).content;
   assert.match(prompt, /What I want: returns the biggest number in a list/);
   assert.equal(coworker.request({ kind: "write", file: write("projects/nums/empty.js", "") }).ok, false, "no comment, no selection: she asks what to write");

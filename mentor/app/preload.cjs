@@ -5,7 +5,9 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("mentor", {
   init: () => ipcRenderer.invoke("mentor:init"),
-  ask: (question) => ipcRenderer.invoke("mentor:ask", question),
+  // options.general: true only when you marked THIS question "general, no code" (M1 Step 3)
+  ask: (question, options) => ipcRenderer.invoke("mentor:ask", question, options),
+  previewRoute: (question, options) => ipcRenderer.invoke("mentor:preview-route", question, options),
   review: () => ipcRenderer.invoke("mentor:review"),
   fullReview: () => ipcRenderer.invoke("mentor:full-review"),
   look: () => ipcRenderer.invoke("mentor:look"),

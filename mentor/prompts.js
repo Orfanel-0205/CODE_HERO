@@ -152,6 +152,25 @@ ${sayRule(ctx.voiceLanguage)}`,
   ];
 }
 
+/**
+ * M1 Step 3: a question the learner marked "general, no code". It may go to Groq, so NOTHING is attached: no file,
+ * selection, check results, editor facts, terminal output or project context. Only Kiritan's rules and the question.
+ * (providers/policy.js checks that the request is exactly this shape before anything leaves the laptop.)
+ */
+export function generalQuestionMessages({ question, ctx }) {
+  return [
+    { role: "system", content: mentorRules(ctx) },
+    {
+      role: "user",
+      content:
+`My question (a general question, not about my code): ${question}
+
+Answer in under ${ctx.senior ? 300 : 200} words. Use a tiny example if it helps. End with one last line:
+${sayRule(ctx.voiceLanguage)}`,
+    },
+  ];
+}
+
 // The 👀 Look button: the screenshot plus the text OCR read from it, so the AI reads errors exactly.
 export function screenshotMessages({ imageBase64, screenText, ctx }) {
   const textPart = screenText

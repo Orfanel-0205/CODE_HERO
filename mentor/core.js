@@ -15,7 +15,8 @@ import crypto from "node:crypto";
 import * as ai from "./ai.js";
 import { describeCloudError, cloudMaxTokens, fitMaxTokens, CloudError, DEFAULT_ENV_FILE } from "./cloud.js";
 import { createRegistry } from "./providers/registry.js";
-import { chooseRoute } from "./providers/router.js";
+import { chooseRoute, describeDestination } from "./providers/router.js";
+import { classifyRequest, GENERAL_KIND, proseSecrets } from "./providers/policy.js";
 import { describeProviderError } from "./providers/errors.js";
 import { createSqlChecker, readDatabaseUrl, usesExamplePassword } from "./db.js";
 import * as prompts from "./prompts.js";
@@ -114,6 +115,11 @@ const DEFAULT_CONFIG = {
     reasoningEffort: "low",    // gpt-oss: "low" (fast), "medium" or "high" (Senior mode uses "high")
     timeoutSeconds: 60,
   },
+  privacy: {
+    // M1 decision 3: a provider that MAY train on what you send is never used unless you set this to true, and even
+    // then only for general questions you mark "no code", and never as a fallback. No such provider exists today.
+    mayTrainProviders: false,
+  },
   audit: {
     enabled: true,             // M0 Step 3: a signed, chained log of what Kiritan does (detection, not prevention)
     maxSegmentMB: 5,           // a new file every 5 MB
@@ -129,7 +135,7 @@ const DEFAULT_CONFIG = {
   engineeringContextSize: 8192,
   maxFileKB: 60,
 };
-const GROUP_SETTINGS = ["voicevox", "screenWatch", "verify", "vscode", "voiceInput", "cloud", "audit", "logs"];
+const GROUP_SETTINGS = ["voicevox", "screenWatch", "verify", "vscode", "voiceInput", "cloud", "privacy", "audit", "logs"];
 
 const wait = (ms, signal) => new Promise((resolve, reject) => {
   const timer = setTimeout(resolve, ms);
@@ -230,6 +236,7 @@ export class Mentor extends EventEmitter {
     super();
     this.config = config ?? loadConfig();
     this.config.cloud ??= { ...DEFAULT_CONFIG.cloud };
+    this.config.privacy ??= { ...DEFAULT_CONFIG.privacy };
     // M1 Step 2: the providers come from the registry. Ollama (this laptop) always; the cloud brain (Groq) only when
     // a key was found. The key goes straight from .env into the client and stays there.
     this.providers = createRegistry({ config: this.config, envFile, cloudClient: deps.cloud });
@@ -399,16 +406,35 @@ export class Mentor extends EventEmitter {
     };
   }
 
-  /** Decides where one job goes (providers/router.js). Screen text and images always stay on this laptop. */
-  chooseBrain(kind, messages = []) {
+  /**
+   * Decides where one job goes (providers/router.js + providers/policy.js). M1 Step 3: your code, project, terminal
+   * and screen always stay on this laptop. Only a question you marked "general, no code" (optIn, for that one
+   * question) that passes every content check may go to the cloud provider.
+   */
+  chooseBrain(kind, messages = [], { optIn = false } = {}) {
     return chooseRoute({
       kind,
       messages,
+      optIn: optIn === true,
       cloud: this.cloud ? (this.cloud.provider ?? "groq") : null,
+      cloudPrivacy: this.cloud?.privacy ?? "unknown", // a client that doesn't declare its class is never used
       cloudReady: this.cloudReady(),
       cloudOff: Boolean(this.cloudState.disabledReason),
       local: this.ollama.provider,
+      allowMayTrain: this.config.privacy?.mayTrainProviders === true,
     });
+  }
+
+  /**
+   * M1 Step 3: where a question WOULD go, shown under the ask box BEFORE you send it, decided by the same rules
+   * as sending. general: you marked it "general, no code". Returns { cloud, provider, privacy, reason, why, text }.
+   */
+  previewRoute(question, { general = false } = {}) {
+    // Not marked general: a normal question attaches your open file and terminal, so say exactly that.
+    const route = general === true
+      ? this.chooseBrain(GENERAL_KIND, prompts.generalQuestionMessages({ question: String(question ?? "").trim() || "…", ctx: this.context(this.activeModel()) }), { optIn: true })
+      : { ...this.chooseBrain("question", []), why: "no-opt-in" };
+    return { ...describeDestination(route, { cloudLabel: this.cloud?.label ?? "the cloud provider" }), general: general === true };
   }
 
   /** After a Groq failure: pause it (limit, outage) or switch it off (bad key) and say so once. */
@@ -497,7 +523,7 @@ export class Mentor extends EventEmitter {
       if (!this.cloud) throw err;
       // Groq can still answer. Only screen-text jobs (Look, screen watch) need Ollama.
       this.localAvailable = false;
-      this.info(`⚠ ${err.message} Until then I'll use Groq only, with no offline backup.`, "warn");
+      this.info(`⚠ ${err.message} Until Ollama runs, only general questions you mark "no code" can be answered (by Groq). Everything with your code needs Ollama.`, "warn");
     }
     if (this.cloud) await this.checkCloud();
     if (this.sql) this.checkDatabase(); // in the background: never slows down the start
@@ -509,13 +535,11 @@ export class Mentor extends EventEmitter {
     if (this.config.screenWatch.enabledAtStart) this.setScreenWatch(true);
     this.emitState();
     if (this.cloud) this.emit("cloud-usage", this.cloudUsageSummary());
-    if (this.cloud && !this.cloudState.disabledReason) {
-      // Groq answers right away, so the local model isn't preloaded: that keeps your GPU free.
-      // It loads on demand (Look, screen watch, or when Groq can't answer).
-      this.emit("ready");
-      return;
-    }
+    // M1 Step 3: your code always stays on this laptop now, so Ollama answers almost everything. It's loaded at start
+    // even when Groq is set up (before Step 3 it wasn't, because Groq answered first). Groq only answers general
+    // questions you mark "no code".
     if (warmUp && this.localAvailable) this.warmUp();
+    else if (this.cloud && !this.cloudState.disabledReason) this.emit("ready");
   }
 
   async checkOllama() {
@@ -624,7 +648,7 @@ export class Mentor extends EventEmitter {
         this.info(`⚠ ${this.cloudState.disabledReason} Using ${backup} for now.`, "warn");
         return;
       }
-      this.info(`☁ Main brain: Groq (${shortModel(model)}). Backup: ${backup} on this laptop. Screen text always stays local.`, "ok");
+      this.info(`☁ Groq (${shortModel(model)}) is ready for general questions you mark "no code". Your code, files, terminal and screen always stay on this laptop (${backup}).`, "ok");
     } catch (err) {
       if (!(err instanceof CloudError) && err?.name !== "TimeoutError") throw err;
       if (err.reason === "auth") this.cloudState.disabledReason = "The Groq key isn't valid. Check mentor/.env, then restart Kiritan.";
@@ -675,12 +699,14 @@ export class Mentor extends EventEmitter {
         return this.status();
       }
       this.state.mode = "senior";
-      this.info(this.cloud
-        ? `★ Senior mode: Groq (${shortModel(this.config.cloud.model)}) thinks harder before answering. A bit slower.`
-        : `★ Senior mode (${this.config.seniorModel}): slower, but thinks harder. Close big apps for best speed.`, "ok");
+      // M1 Step 3: your code is always answered on this laptop; Groq only takes general questions marked "no code".
+      const groq = this.cloud ? ` General "no code" questions make Groq (${shortModel(this.config.cloud.model)}) think harder.` : "";
+      this.info(this.hasModel(this.config.seniorModel)
+        ? `★ Senior mode (${this.config.seniorModel} on this laptop): slower, but thinks harder. Close big apps for best speed.${groq}`
+        : `★ Senior mode: your code is still answered by ${this.config.everydayModel} on this laptop (for deeper local reviews: ollama pull ${this.config.seniorModel}).${groq}`, "ok");
     } else {
       this.state.mode = "everyday";
-      this.info(`● Everyday mode (${this.cloud ? `Groq ${shortModel(this.config.cloud.model)}` : this.config.everydayModel}): fast feedback.`, "ok");
+      this.info(`● Everyday mode (${this.config.everydayModel} on this laptop${this.cloud ? `; Groq only for general questions you mark "no code"` : ""}): fast feedback.`, "ok");
     }
     this.emitState();
     return this.status();
@@ -729,10 +755,14 @@ export class Mentor extends EventEmitter {
 
   // ---------- Things you can ask for (each returns a promise that finishes with { id, status }) ----------
 
-  ask(question) {
+  /**
+   * general: true only when YOU marked this one question "general, no code" (M1 Step 3). Then nothing is attached,
+   * and it may go to the cloud provider if it passes every content check. Otherwise it stays on this laptop.
+   */
+  ask(question, { general = false } = {}) {
     const text = String(question ?? "").trim();
     if (!text) return Promise.resolve({ id: null, status: "rejected" });
-    return this.enqueue({ type: "ask", question: text });
+    return this.enqueue({ type: "ask", question: text, general: general === true });
   }
 
   reviewFile(file, { reviewMode, auto = false, content, focus } = {}) {
@@ -1354,7 +1384,33 @@ export class Mentor extends EventEmitter {
     });
   }
 
-  async runQuestion({ question, selection = null }, signal) {
+  // M1 Step 3: a question you marked "general, no code". Nothing is attached: no file, selection, check results,
+  // editor facts or terminal output. The router still runs every content check; anything that fails one is answered
+  // on this laptop (fail closed).
+  async runGeneralQuestion({ question }, signal) {
+    const model = this.activeModel();
+    // A secret typed as plain words ("my password is Bear2027z") matches none of M0's patterns, and a general question
+    // has no attached code where the same value could be recognized. So, for this job only, such values join M0's
+    // known secrets: they become placeholders in the request (it stays local anyway: policy.js) and in the logs.
+    const prose = proseSecrets(question);
+    registerKnownSecrets(prose);
+    try {
+      await this.talkToAI({
+        title: `You asked (general, no code): ${question}`,
+        kind: GENERAL_KIND,
+        optIn: true,
+        model,
+        messages: prompts.generalQuestionMessages({ question, ctx: this.context(model) }),
+        facts: question,
+        signal,
+      });
+    } finally {
+      forgetKnownSecrets(prose);
+    }
+  }
+
+  async runQuestion({ question, selection = null, general = false }, signal) {
+    if (general === true) return this.runGeneralQuestion({ question }, signal);
     const model = this.activeModel();
     // The file open in VS Code wins. Without VS Code: the most recently changed file.
     const open = this.activeEditor();
@@ -1567,9 +1623,9 @@ export class Mentor extends EventEmitter {
   async talkToAI({
     title, kind, model, messages, signal, file = null, code = null, codeLanguage = null,
     evidence = null, facts = "", reviewMode = null, contextSize, maxTokens, codeLineLimit = null, quiet = false,
-    fixLine = null, tests = null, analysis = null, proven = undefined, transform = null, secretWarnings = [],
+    fixLine = null, tests = null, analysis = null, proven = undefined, transform = null, secretWarnings = [], optIn = false,
   }) {
-    const route = this.chooseBrain(kind, messages);
+    const route = this.chooseBrain(kind, messages, { optIn });
     this.emit("job-start", {
       kind, title, model: this.brainLabel(route, model), reviewMode, brain: route.cloud ? "cloud" : "local",
       file: file ? this.label(file) : null,
@@ -1604,8 +1660,23 @@ export class Mentor extends EventEmitter {
    * placeholders (⟦REDACTED:groq-key#1⟧) and the AI never receives a real value. `hidden` says how many.
    */
   async askAI({ kind, model, messages, route = this.chooseBrain(kind, messages), signal, contextSize, maxTokens, engineering = false }) {
+    const original = messages;
     const privacy = protectMessages(messages);
     messages = privacy.messages;
+    // M1 Step 3 backstop: whatever route a caller passed in, nothing reaches the cloud unless THIS request, exactly as
+    // it would be sent, still classifies as a checked general question the learner opted into, with no secret hidden
+    // from it. Otherwise it's answered on this laptop, and that's recorded (labels only, never the content).
+    if (route.cloud) {
+      const recheck = classifyRequest({ kind, messages: original, optIn: route.optIn === true });
+      const why = privacy.hidden > 0 ? "secret" : (recheck.dataClass === "general" ? null : recheck.why);
+      if (why) {
+        this.audit.record("route.blocked-by-privacy", { kind, why, provider: route.provider ?? null, stage: "before-sending" });
+        route = { ...route, cloud: false, reason: "private-code-stays-local", provider: this.ollama.provider, privacy: "local", dataClass: "private-code", why };
+      }
+    } else if (route.optIn && route.dataClass === "private-code") {
+      // You marked it general, but a content check kept it here.
+      this.audit.record("route.blocked-by-privacy", { kind, why: route.why ?? null, provider: this.cloud?.provider ?? null, stage: "content-check" });
+    }
     let gotResponse = false;
     const slowHint = setTimeout(() => { if (!gotResponse) this.emit("loading"); }, 5000);
     let raw;
@@ -1640,9 +1711,11 @@ export class Mentor extends EventEmitter {
       }
       if (brain === "local") {
         if (!this.localAvailable && this.cloud) {
-          throw new Error(route.reason === "screen-text-stays-local"
+          throw new Error(route.reason === "screen-text-stays-local" || route.reason === "images-stay-local"
             ? "Reading your screen needs Ollama, because screen text never goes to the cloud. Start the Ollama app."
-            : "Groq is paused and Ollama isn't running, so nobody can answer right now. Start the Ollama app as a backup.");
+            : route.reason === "private-code-stays-local"
+              ? "This request includes your code or project, so it stays on this laptop, and Ollama isn't running. Start the Ollama app. (A general question marked \"no code\" can still go to Groq.)"
+              : "Groq is paused and Ollama isn't running, so nobody can answer right now. Start the Ollama app as a backup.");
         }
         await this.useOnlyThisModel(model);
         const think = await this.thinkSetting(model);
@@ -1664,7 +1737,12 @@ export class Mentor extends EventEmitter {
     }
     if (signal?.aborted) throw abortError();
     // M0 Step 3: who answered and how many secrets were hidden. Never the question, the code or the answer.
-    this.audit.record("ai.request", { kind, brain, model: brain === "cloud" ? shortModel(this.config.cloud.model) : model, hiddenSecrets: privacy.hidden, fallback: Boolean(fallbackNote) });
+    // M1 Step 3: plus which provider answered, what the request carried, and that provider's privacy class.
+    this.audit.record("ai.request", {
+      kind, brain, model: brain === "cloud" ? shortModel(this.config.cloud.model) : model,
+      provider: brain === "cloud" ? route.provider : this.ollama.provider, dataClass: route.dataClass ?? null,
+      privacyClass: brain === "cloud" ? route.privacy : "local", hiddenSecrets: privacy.hidden, fallback: Boolean(fallbackNote),
+    });
     return { raw, brain, model: brain === "cloud" ? this.brainLabel(route, model) : model, fallbackNote, hidden: privacy.hidden, mask: privacy.mask };
   }
 

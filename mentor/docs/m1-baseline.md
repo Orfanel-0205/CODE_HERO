@@ -112,3 +112,44 @@ Notes:
 - One SHA-256 over `core.js`, `cloud.js`, `providers/*.js`, `app/*.js` and `app/style.css` was the same before and after the window pass (nothing the app loads changed during it).
 - The learner's window-settings fingerprint was unchanged (`0f8de15f…`).
 - Red check: without `--import`, the guard's wiring test fails (so it really checks `npm test`'s setup).
+- After the review fix to the bridge test (m1-plan Step 2 finding 5): unit **291: 290 pass, 0 fail, 1 skipped** (the test was rewritten, not added). With `bridge.js` mutated to listen on `0.0.0.0`, the test **failed**, as it should.
+
+## Step 3 (2026-11-29): the privacy policy is on
+
+| Layer | Result |
+|---|---|
+| Unit total | **307 tests: 306 pass, 0 fail, 1 skipped** = 291 + 12 in `policy.test.js` + 4 new in `router.test.js` (with the network guard) |
+| Window: stop / teach / smoke / voice / cloud / code / build / audit / sandbox / layout | **14 / 19 / 11 / 26 (+1 timing line) / 15 / 28 / 22 / 13 / 10 / 15 ✔**, all exit 0 |
+| **Window total** | **10 suites, 173 checks, all pass** in one pass (166 + cloud 10 → 15, build +1, layout +1) |
+| Real VS Code | **8 ✔**, exit 0 |
+| Real database | **8 tests: 8 pass**; the password never appeared in the raw output |
+
+Notes:
+- One SHA-256 over `core.js`, `cloud.js`, `prompts.js`, `providers/*.js` and the `app/` files was the same before and after the window pass. The learner's window-settings fingerprint was unchanged (`0f8de15f…`).
+- Screenshots looked at: `e2e-cloud-destination.png` (🌐 on, ☁ line in blue), `e2e-cloud-destination-code.png` (🌐 on, a question with code: 💻 line), `e2e-layout-460-proposal.png` and `e2e-layout-380-proposal.png` (the destination line on one line; title + Accept visible).
+
+### Step 3: changed checks (every expectation the policy changed)
+The policy deliberately changes where requests go, so these checks were changed on purpose. None was deleted to make a run pass.
+
+| File | What changed |
+|---|---|
+| `router.test.js` | The 5 Step 2 characterization tests now state the new policy, each noting the old one ("was: ..."): every task kind, even an unknown one, stays local (was: every non-screen kind went to the cloud); no cloud → `private-code-stays-local` (was: `no-key` first); paused/off only matter for a checked general question; the ☁ label only for a general question. The 2 router tests use the new route fields. **+4 new:** only an opted-in general question goes out; a client with no declared privacy class is never used; `may-train` only with `mayTrainProviders: true` and never for code; `describeDestination` sentences. |
+| `cloud.test.js` | The Groq-behavior tests (streaming, 429 pause, broken stream, timeout, Stop, key never shown, fact-checking, Ollama down) now ask **general** questions (the only path to Groq). New checks: a normal question stays local; with Ollama down, a code question explains it needs Ollama. Start-up and Ollama-down messages updated. **2 false positives fixed:** "fact-checked too" and "wrong key" passed without Groq being asked; the fact-check test now asserts Groq answered. |
+| `cowork.test.js` | The local model writes every proposal (was: Groq); **every test now ends by checking that Groq received no chat request**; 2 tests renamed ("Groq writes it" → the local model; "Groq down → the local model writes it" → "even while Groq is up"); the model label is `gemma3:4b` (was: ☁ gpt-oss-120b). |
+| `planner.test.js`, `gitcoach.test.js` | The local model answers plans, build steps and commit messages; prompts are read from the local request; Groq-got-nothing checks. "The key was removed before anything went to the AI" now checks the local AND the cloud request (it only looked at Groq before). |
+| `secrets-flow.test.js` | Review of secrets: the local model gets only placeholders, Groq gets nothing (was: Groq got placeholders). The pasted-secret test now also covers the learner's rule 4: marked general, a question with a secret still stays local, and `route.blocked-by-privacy` / `why: secret` is in the audit log (was: Groq down → Ollama). The provider-echo test uses a general question (at least 1 Groq request: a 400 is retried once without `reasoning_effort`). |
+| `policy.test.js` | **New, 12 tests:** questions that must be allowed out and leaks that must stay local (each with its reason; the tables report every wrong row at once), Kiritan's own prompt never trips a check, the normal question template can never pass as general, request-shape attacks, task kinds, who may receive what, plain-words secrets, and `core.js` (per-question opt-in, nothing from the project attached, the preview, the backstop for a forged cloud route, audit labels). |
+| `cloud.e2e.mjs` (window) | Rewritten (10 → 15 checks): the local model is loaded at start (was: "the local model wasn't preloaded"); the destination line before sending (💻 normal, ☁ general, 💻 general-with-code); 🌐 turns itself off after each question; a normal question stays local; the 429 fallback now via a general question. |
+| `code.e2e.mjs` (window) | 4 checks changed, count unchanged (28): "Groq wrote it" → the local model wrote it and Groq got nothing; "Groq never received the key" → neither the local model nor Groq received it; the lessons gate counts local requests; "reviews and code requests went to Groq" → to the local model, Groq got nothing. |
+| `build.e2e.mjs`, `layout.e2e.mjs` (window) | The local model answers; +1 check each: Groq received nothing (21 → 22, 14 → 15). |
+
+### Step 3: gemma3:4b on Code with me, plans and build steps (measured, local Ollama, 1 run each)
+With strict mode these run on the laptop. Measured with Kiritan's own prompt builders and the app's settings (engineering context 8,192 tokens), on a realistic shop-API file (59 lines). Two passes; the second saved the full answers so quality was judged by reading them.
+
+| Task | Time | Prompt tokens | Fits 8,192? | Cut off? | Quality (read by hand) |
+|---|---|---|---|---|---|
+| Code with me: fix `server.js` | 21.5 s / 27.7 s (incl. 7–14 s model load) | 1,201 | yes | no | Parsed (1 file). Removed the bug (`=` in an `if`) but **changed the meaning**: `price !== undefined && price < 0` now *accepts* a missing price (intended: reject it). It compiles; a careful review would reject it. |
+| Plan: "a shopping API with products and orders" | 5.3 s / 5.4 s | 578 | yes | no | **Weak:** 1 step (the prompt asks for 4–8), "-- no database" although its own stack says PostgreSQL, migrations as `.js`. The parser read what the model wrote (it isn't a parser bug). |
+| Build step 2 (on the planner tests' known-good plan) | 5.6 s | 1,467 | yes | no | Parsed: `src/db.js`, package `pg`, a run line (code content not judged). |
+
+**Conclusion:** the context size is not a problem at these sizes (the largest prompt used 1,467 of 8,192 tokens; nothing was cut or silently dropped). **Quality is the real cost of strict mode:** plans from gemma3:4b are weak and fixes need careful review. Kiritan's checks still run (syntax checks, sandboxed lesson runs, `guards.js`), but a weak answer that compiles still gets through those checks. Not changed in Step 3 (it's a decision for the learner, listed in the report).

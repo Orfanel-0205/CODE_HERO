@@ -26,8 +26,11 @@ for (const dir of [projectDir, lessonDir]) fs.rmSync(dir, { recursive: true, for
 
 const ollama = await startFakeOllama();
 const groq = await startFakeGroq();
+const groqChats = () => groq.requests.filter((r) => r.path.endsWith("/chat/completions")).length;
+const localChats = () => ollama.requests.filter((r) => r.path === "/api/chat").length;
 // Reviews get a normal review; Code-with-me requests get complete files.
-groq.respond = (body) => {
+// M1 Step 3: all of this is your code, so the LOCAL model (fake Ollama) answers; Groq is set up but must get nothing.
+ollama.respond = (body) => {
   const prompt = body.messages.at(-1).content;
   if (!/Answer in exactly this format:\nPLAN:/.test(prompt)) return "GOOD: ok.\nFIX: Line 2: check the operator.\nHINT: Look at line 2.\nTEST IT: add(2, 3).\nSAY: Look at line 2.";
   if (prompt.includes("_e2e-code/hello.js")) return "PLAN: print isn't JavaScript, so I used console.log.\nFILE: lessons/phase-1-javascript/_e2e-code/hello.js\n```js\nconsole.log(\"Hello, CODE_HERO!\");\n```\nSAY: Now it prints.";
@@ -92,7 +95,7 @@ try {
     const c = document.getElementById("content").getBoundingClientRect();
     return b.top >= c.top && b.bottom <= c.bottom;
   })()`), "the Accept button is on screen without scrolling");
-  check((await text("#review-model")) === "☁ gpt-oss-120b", "Groq wrote it");
+  check((await text("#review-model")) === "gemma3:4b" && groqChats() === 0, `the local model wrote it, Groq got nothing (M1 Step 3; was: "Groq wrote it"): "${await text("#review-model")}"`);
   await app.screenshot(path.join(out, "e2e-code-proposal.png"));
 
   await click("#btn-accept");
@@ -127,7 +130,7 @@ try {
     return b.top >= c.top && b.bottom <= c.bottom;
   })()`), "the 🔑 Move it to .env button is on screen without scrolling");
   check(!blockedPanel.includes(fakeSecret), "the diff never shows the real key");
-  check(!groq.requests.some((r) => JSON.stringify(r.body).includes(fakeSecret)), "Groq never received the key (only a placeholder)");
+  check(!ollama.requests.some((r) => JSON.stringify(r.body).includes(fakeSecret)) && !groq.requests.some((r) => JSON.stringify(r.body).includes(fakeSecret)), "the AI never received the key, only a placeholder (local model and Groq both checked)");
   await app.screenshot(path.join(out, "e2e-code-blocked.png"));
   await click("#btn-move-env");
   await waitFor("moved proposal", `/process\\.env\\.GROQ_API_KEY/.test(document.getElementById("proposal-panel").textContent) && Boolean(document.getElementById("btn-accept"))`, 15000);
@@ -140,14 +143,14 @@ try {
   check(!fs.existsSync(path.join(projectDir, ".env")), "Kiritan never writes .env (you type the real value yourself)");
 
   // ---- lessons/: she asks first ----
-  const chatsBefore = groq.requests.filter((r) => r.path.endsWith("/chat/completions")).length;
+  const chatsBefore = localChats();
   fs.mkdirSync(lessonDir, { recursive: true });
   fs.writeFileSync(lessonFile, 'print("Hello, CODE_HERO!");\n');
   await waitFor("lesson review", `/_e2e-code\\/hello\\.js/.test(document.getElementById("review-title").textContent) && !document.getElementById("btn-stop").offsetParent`, 20000);
-  const reviewChats = groq.requests.filter((r) => r.path.endsWith("/chat/completions")).length;
+  const reviewChats = localChats();
   await click("#btn-code-fix");
   await waitFor("gate", `/hint first, or should I write it/.test(document.getElementById("proposal-panel").textContent)`, 5000);
-  check(groq.requests.filter((r) => r.path.endsWith("/chat/completions")).length === reviewChats, "in lessons/ she asks first, before any AI call");
+  check(localChats() === reviewChats && groqChats() === 0, "in lessons/ she asks first, before any AI call");
   await waitFor("card scrolled into view", `(() => {
     const r = document.getElementById("proposal-panel").getBoundingClientRect();
     const c = document.getElementById("content").getBoundingClientRect();
@@ -169,7 +172,7 @@ try {
   await click("#btn-reject");
   await waitFor("rejected", `/rejected/.test(document.querySelector("#proposal-panel .p-status").textContent)`, 5000);
   check(fs.readFileSync(lessonFile, "utf8").startsWith("print("), "Reject changed nothing");
-  check(chatsBefore >= 2, "reviews and code requests went to Groq");
+  check(chatsBefore >= 2 && groqChats() === 0, "reviews and code requests went to the local model, and Groq received nothing (M1 Step 3; was: 'went to Groq')");
 
   check(app.pageErrors.length === 0, `no errors in the window${app.pageErrors.length ? `: ${app.pageErrors.join(" | ")}` : ""}`);
 } catch (err) {

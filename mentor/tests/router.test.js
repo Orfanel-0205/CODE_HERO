@@ -1,7 +1,7 @@
-// M1 Step 2: the provider registry, the Ollama adapter and the router.
-// Part 1 pins down where EVERY task kind goes today, in every provider state, through the public
-// mentor.chooseBrain(). It was written and run against the old core.js BEFORE the router existed, so
-// "no behavior change" is measured. Everything is offline: no real provider, no key, no quota.
+// M1 Steps 2–3: the provider registry, the Ollama adapter and the router.
+// Part 1 pins down where EVERY task kind goes, in every provider state, through the public mentor.chooseBrain().
+// Step 2 wrote it against the old core.js (5/5 passed before the router existed). Step 3 switched the privacy policy
+// on, so each test now states the NEW expectation, with the old one noted ("was: ..."). Offline: no key, no quota.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -10,7 +10,8 @@ import os from "node:os";
 import path from "node:path";
 
 import { Mentor, loadConfig, LOCAL_ONLY_KINDS } from "../core.js";
-import { chooseRoute, hasImages } from "../providers/router.js";
+import { chooseRoute, hasImages, describeDestination } from "../providers/router.js";
+import { generalQuestionMessages } from "../prompts.js";
 import { createRegistry } from "../providers/registry.js";
 import { createOllama } from "../providers/ollama.js";
 import { startFakeOllama } from "./helpers/fake-ollama.js";
@@ -28,83 +29,130 @@ const TEXT = [{ role: "user", content: "hello" }];
 const pick = (route) => ({ cloud: route.cloud, reason: route.reason }); // only today's fields are compared
 
 // A Mentor that's never started (no Ollama, no network). cloud: a stand-in client object, or none.
-function mentorWith(t, { cloud = null } = {}) {
+function mentorWith(t, { cloud = null, privacy = undefined } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "kiritan-router-test-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const config = loadConfig({ ollamaUrl: "http://127.0.0.1:9", watchFolders: ["lessons"] }, { file: null });
+  const config = loadConfig({ ollamaUrl: "http://127.0.0.1:9", watchFolders: ["lessons"], ...(privacy ? { privacy } : {}) }, { file: null });
   return new Mentor({ config, root, logDir: path.join(root, "logs"), envFile: null, deps: cloud ? { cloud } : {} });
 }
-const standIn = () => ({ provider: "groq", label: "Groq", listModels: async () => [], chat: async () => ({ text: "" }) });
+const standIn = (privacy = "no-training") => ({ provider: "groq", label: "Groq", privacy, listModels: async () => [], chat: async () => ({ text: "" }) });
+// A real general question, built by the same function Kiritan uses (nothing attached).
+const GENERAL = generalQuestionMessages({ question: "what is a loop?", ctx: { level: "beginner", senior: false, characterName: "Kiritan", voiceLanguage: "english" } });
+const general = (m) => m.chooseBrain("general", GENERAL, { optIn: true });
 
-test("routing today: no cloud provider → every kind (screen ones too) stays local with reason no-key", (t) => {
+test("policy: no cloud provider → screen kinds stay local as screen text, every other kind as private code (was: all 'no-key')", (t) => {
   const m = mentorWith(t);
-  for (const kind of KINDS) assert.deepEqual(pick(m.chooseBrain(kind, TEXT)), { cloud: false, reason: "no-key" }, kind);
+  for (const kind of KINDS) {
+    const expected = SCREEN.has(kind) ? { cloud: false, reason: "screen-text-stays-local" } : { cloud: false, reason: "private-code-stays-local" };
+    assert.deepEqual(pick(m.chooseBrain(kind, TEXT)), expected, kind);
+  }
+  assert.deepEqual(pick(general(m)), { cloud: false, reason: "no-key" }, "a checked general question: no provider to send it to");
 });
 
-test("routing today: cloud ready → screen kinds stay local, every other kind (even an unknown one) goes to the cloud", (t) => {
+test("policy: cloud READY → every task kind, even an unknown one, stays local (was: every non-screen kind went to the cloud)", (t) => {
   const m = mentorWith(t, { cloud: standIn() });
   assert.deepEqual([...LOCAL_ONLY_KINDS].sort(), ["screenshot", "watch"]);
   for (const kind of KINDS) {
-    const expected = SCREEN.has(kind) ? { cloud: false, reason: "screen-text-stays-local" } : { cloud: true, reason: "cloud" };
+    const expected = SCREEN.has(kind) ? { cloud: false, reason: "screen-text-stays-local" } : { cloud: false, reason: "private-code-stays-local" };
     assert.deepEqual(pick(m.chooseBrain(kind, TEXT)), expected, kind);
+    assert.equal(m.chooseBrain(kind, TEXT, { optIn: true }).cloud, false, `${kind}: opting in doesn't make a code task general`);
   }
+  assert.equal(m.chooseBrain("a-kind-that-does-not-exist-yet", TEXT).why, "unknown-kind", "decision 2: unknown kinds are private code");
 });
 
-test("routing today: images stay local (an images list, or content given as parts)", (t) => {
+test("policy: only a general question you opted into, with nothing attached, goes to the cloud", (t) => {
   const m = mentorWith(t, { cloud: standIn() });
-  for (const kind of KINDS.filter((k) => !SCREEN.has(k))) {
-    assert.deepEqual(pick(m.chooseBrain(kind, [{ role: "user", content: "look", images: ["iVBORw0KGgo="] }])), { cloud: false, reason: "images-stay-local" }, kind);
-    assert.deepEqual(pick(m.chooseBrain(kind, [{ role: "user", content: [{ type: "text", text: "x" }] }])), { cloud: false, reason: "images-stay-local" }, kind);
-  }
-  assert.deepEqual(pick(m.chooseBrain("question", [{ role: "user", content: "x", images: [] }])), { cloud: true, reason: "cloud" }, "an EMPTY images list isn't an image");
+  assert.deepEqual(pick(general(m)), { cloud: true, reason: "cloud" });
+  assert.equal(general(m).dataClass, "general");
+  assert.equal(m.chooseBrain("general", GENERAL).why, "no-opt-in", "the same question without your opt-in stays local");
+  assert.equal(m.chooseBrain("general", GENERAL, { optIn: "true" }).cloud, false, "only a real true counts as an opt-in");
+  const withEmptyImages = [GENERAL[0], { ...GENERAL[1], images: [] }];
+  assert.equal(m.chooseBrain("general", withEmptyImages, { optIn: true }).why, "attachment", "anything extra on a message (even an empty images list) fails the shape check");
 });
 
-test("routing today: cloud paused → cloud-paused; switched off → cloud-off; screen and images are checked first", (t) => {
+test("policy: images stay local (an images list, or content given as parts), even for a general question", (t) => {
+  const m = mentorWith(t, { cloud: standIn() });
+  for (const kind of [...KINDS.filter((k) => !SCREEN.has(k)), "general"]) {
+    assert.deepEqual(pick(m.chooseBrain(kind, [{ role: "user", content: "look", images: ["iVBORw0KGgo="] }], { optIn: true })), { cloud: false, reason: "images-stay-local" }, kind);
+    assert.deepEqual(pick(m.chooseBrain(kind, [{ role: "user", content: [{ type: "text", text: "x" }] }], { optIn: true })), { cloud: false, reason: "images-stay-local" }, kind);
+  }
+});
+
+test("policy: paused → cloud-paused, off → cloud-off, only for a checked general question; off wins over paused", (t) => {
   const m = mentorWith(t, { cloud: standIn() });
   m.cloudState.pausedUntil = Date.now() + 60_000;
-  for (const kind of KINDS) {
-    const expected = SCREEN.has(kind) ? { cloud: false, reason: "screen-text-stays-local" } : { cloud: false, reason: "cloud-paused" };
-    assert.deepEqual(pick(m.chooseBrain(kind, TEXT)), expected, `paused: ${kind}`);
-  }
-  assert.deepEqual(pick(m.chooseBrain("question", [{ role: "user", content: "x", images: ["a"] }])), { cloud: false, reason: "images-stay-local" }, "images before the pause");
-
+  assert.deepEqual(pick(general(m)), { cloud: false, reason: "cloud-paused" });
+  assert.deepEqual(pick(m.chooseBrain("review", TEXT)), { cloud: false, reason: "private-code-stays-local" }, "code: the privacy reason, not the pause");
   m.cloudState.pausedUntil = 0;
   m.cloudState.disabledReason = "The Groq key isn't valid.";
-  for (const kind of KINDS) {
-    const expected = SCREEN.has(kind) ? { cloud: false, reason: "screen-text-stays-local" } : { cloud: false, reason: "cloud-off" };
-    assert.deepEqual(pick(m.chooseBrain(kind, TEXT)), expected, `off: ${kind}`);
-  }
+  assert.deepEqual(pick(general(m)), { cloud: false, reason: "cloud-off" });
   m.cloudState.pausedUntil = Date.now() + 60_000;
-  assert.equal(m.chooseBrain("question", TEXT).reason, "cloud-off", "off wins over paused");
+  assert.equal(general(m).reason, "cloud-off", "off wins over paused");
 });
 
-test("routing today: the label the window shows before a job starts", (t) => {
+test("policy: the label the window shows before a job starts", (t) => {
   const m = mentorWith(t, { cloud: standIn() });
-  assert.equal(m.brainLabel(m.chooseBrain("question", TEXT), "gemma3:4b"), "☁ gpt-oss-120b");
+  assert.equal(m.brainLabel(general(m), "gemma3:4b"), "☁ gpt-oss-120b");
+  assert.equal(m.brainLabel(m.chooseBrain("question", TEXT), "gemma3:4b"), "gemma3:4b", "was: ☁ (questions went to Groq)");
   assert.equal(m.brainLabel(m.chooseBrain("watch", TEXT), "gemma3:4b"), "gemma3:4b");
+});
+
+test("policy: a cloud client that doesn't declare its privacy class is never used, not even for a general question", (t) => {
+  const undeclared = { provider: "groq", label: "Groq", listModels: async () => [], chat: async () => ({ text: "" }) };
+  const m = mentorWith(t, { cloud: undeclared });
+  assert.deepEqual(pick(general(m)), { cloud: false, reason: "provider-not-allowed" });
+});
+
+test("policy (decision 3): a may-train provider only with config.privacy.mayTrainProviders: true, and never for code", (t) => {
+  const off = mentorWith(t, { cloud: standIn("may-train") });
+  assert.deepEqual(pick(general(off)), { cloud: false, reason: "provider-not-allowed" }, "off by default");
+  const on = mentorWith(t, { cloud: standIn("may-train"), privacy: { mayTrainProviders: true } });
+  assert.deepEqual(pick(general(on)), { cloud: true, reason: "cloud" }, "only after the learner explicitly allows it");
+  assert.equal(on.chooseBrain("review", TEXT).cloud, false, "never for code, even when allowed");
+  assert.equal(mentorWith(t, { cloud: standIn("may-train"), privacy: { mayTrainProviders: "yes" } }).chooseBrain("general", GENERAL, { optIn: true }).cloud, false, "only a real true counts");
 });
 
 // ---------------- Part 2: the new modules (written after the router existed) ----------------
 
-test("router: chooseRoute is a pure function with today's rules, and names the provider", () => {
-  const route = (args) => chooseRoute({ messages: TEXT, ...args });
-  assert.deepEqual(chooseRoute(), { cloud: false, reason: "no-key", provider: "ollama" }, "no arguments: stay local");
-  assert.deepEqual(route({ kind: "review", cloud: "groq", cloudReady: true }), { cloud: true, reason: "cloud", provider: "groq" });
-  assert.deepEqual(route({ kind: "watch", cloud: "groq", cloudReady: true }), { cloud: false, reason: "screen-text-stays-local", provider: "ollama" });
-  assert.deepEqual(route({ kind: "review", cloud: "groq", cloudReady: false }), { cloud: false, reason: "cloud-paused", provider: "ollama" });
-  assert.deepEqual(route({ kind: "review", cloud: "groq", cloudReady: false, cloudOff: true }), { cloud: false, reason: "cloud-off", provider: "ollama" });
-  assert.deepEqual(route({ kind: "review", cloud: null, cloudReady: true }), { cloud: false, reason: "no-key", provider: "ollama" });
+test("router: chooseRoute is a pure function; it names the provider, the data class and why", () => {
+  const route = (args) => chooseRoute({ messages: TEXT, cloud: "groq", cloudPrivacy: "no-training", cloudReady: true, ...args });
+  const core = (r) => ({ cloud: r.cloud, reason: r.reason, provider: r.provider, privacy: r.privacy, dataClass: r.dataClass, why: r.why });
+  assert.deepEqual(core(chooseRoute()), { cloud: false, reason: "private-code-stays-local", provider: "ollama", privacy: "local", dataClass: "private-code", why: "unknown-kind" }, "no arguments: stay local");
+  assert.deepEqual(core(route({ kind: "review" })), { cloud: false, reason: "private-code-stays-local", provider: "ollama", privacy: "local", dataClass: "private-code", why: "code-task" });
+  assert.deepEqual(core(route({ kind: "general", messages: GENERAL, optIn: true })), { cloud: true, reason: "cloud", provider: "groq", privacy: "no-training", dataClass: "general", why: "opted-in" });
+  assert.deepEqual(core(route({ kind: "watch" })), { cloud: false, reason: "screen-text-stays-local", provider: "ollama", privacy: "local", dataClass: "screen", why: "screen-text" });
+  const g = (args) => route({ kind: "general", messages: GENERAL, optIn: true, ...args }).reason;
+  assert.equal(g({ cloud: null }), "no-key");
+  assert.equal(g({ cloudPrivacy: "unknown" }), "provider-not-allowed");
+  assert.equal(g({ cloudPrivacy: "may-train" }), "provider-not-allowed");
+  assert.equal(g({ cloudPrivacy: "may-train", allowMayTrain: true }), "cloud");
+  assert.equal(g({ cloudReady: false }), "cloud-paused");
+  assert.equal(g({ cloudReady: false, cloudOff: true }), "cloud-off");
   assert.equal(hasImages([{ role: "user", content: "x", images: ["a"] }]), true);
   assert.equal(hasImages([{ role: "user", content: [{ type: "text", text: "x" }] }]), true);
   assert.equal(hasImages([{ role: "user", content: "x", images: [] }]), false);
   assert.equal(hasImages(), false);
 });
 
-test("router: chooseBrain now also says which provider (callers that read only cloud/reason are unaffected)", (t) => {
+test("router: chooseBrain names the provider (callers that read only cloud/reason are unaffected)", (t) => {
   const m = mentorWith(t, { cloud: standIn() });
-  assert.equal(m.chooseBrain("review", TEXT).provider, "groq");
+  assert.equal(general(m).provider, "groq");
+  assert.equal(m.chooseBrain("review", TEXT).provider, "ollama", "was: groq (Step 2, before the policy)");
   assert.equal(m.chooseBrain("screenshot", TEXT).provider, "ollama");
   assert.equal(mentorWith(t).chooseBrain("review", TEXT).provider, "ollama");
+});
+
+test("describeDestination: one plain sentence for every decision, shown before anything is sent", () => {
+  const say = (route) => describeDestination(route, { cloudLabel: "Groq" }).text;
+  assert.equal(say({ cloud: true, privacy: "no-training" }), "☁ Goes to Groq (it doesn't train on your data, but may keep it up to 30 days). Only your question is sent.");
+  assert.equal(say({ cloud: false, reason: "private-code-stays-local", why: "no-opt-in" }), "💻 Stays on this laptop (Ollama), with your open file.", "the everyday case: one short line");
+  assert.equal(say({ cloud: false, reason: "private-code-stays-local", why: "looks-like-code" }), "💻 Stays on this laptop (Ollama): your question looks like it contains code.");
+  assert.equal(say({ cloud: false, reason: "private-code-stays-local", why: "secret" }), "💻 Stays on this laptop (Ollama): your question contains something that looks like a secret.");
+  assert.equal(say({ cloud: false, reason: "no-key" }), "💻 Stays on this laptop (Ollama): no cloud provider is set up.");
+  assert.equal(say({ cloud: false, reason: "cloud-paused" }), "💻 Stays on this laptop (Ollama): Groq is paused right now (free limit or outage).");
+  assert.equal(say({ cloud: false, reason: "screen-text-stays-local" }), "💻 Stays on this laptop (Ollama): screen text never leaves.");
+  assert.match(say({ cloud: false, reason: "private-code-stays-local", why: "something-new" }), /can't be shown to be a general question/, "an unknown reason still says it stays local");
+  assert.doesNotMatch(say({ cloud: true, privacy: "no-training" }), /private|local|zero retention/i, "never calls a no-training provider private or local");
 });
 
 function envWith(t, text) {

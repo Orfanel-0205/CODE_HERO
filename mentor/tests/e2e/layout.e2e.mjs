@@ -25,7 +25,8 @@ fs.rmSync(projectDir, { recursive: true, force: true });
 
 const ollama = await startFakeOllama();
 const groq = await startFakeGroq();
-groq.respond = (body) => {
+// M1 Step 3: code tasks are answered by the LOCAL model (fake Ollama); Groq must get nothing (checked at the end).
+ollama.respond = (body) => {
   const prompt = body.messages.at(-1).content;
   if (!/Answer in exactly this format:\nPLAN:/.test(prompt)) return "GOOD: ok.\nFIX: Line 2: check the operator.\nHINT: Look at line 2.\nTEST IT: add(2, 3).\nSAY: Look at line 2.";
   if (prompt.includes("_e2e-layout/keys.js")) {
@@ -134,6 +135,7 @@ try {
   check(await app.evaluate(`!document.getElementById("btn-accept")`), "380 px: the blocked proposal still has no Accept button");
   await app.screenshot(path.join(out, "e2e-layout-380-blocked.png"));
   await click("#btn-reject");
+  check(groq.requests.filter((r) => r.path.endsWith("/chat/completions")).length === 0, "M1 Step 3: Groq received nothing (the proposals were written on this laptop)");
   check(app.pageErrors.length === 0, "380 px: no errors in the window");
   await app.quit();
   app = null;

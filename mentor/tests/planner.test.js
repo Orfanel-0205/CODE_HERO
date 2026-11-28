@@ -1,4 +1,6 @@
 // Phase 4.6: the project planner and build steps (fake Groq, fake Ollama, a fake SQL checker).
+// M1 Step 3: plans and build steps are private (your idea, your project's file list), so the LOCAL model (the fake
+// Ollama) answers them, and every test checks at the end that Groq received no chat request.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -76,6 +78,8 @@ SAY: Your app can talk to PostgreSQL now.`;
 
 let ollama;
 let groq;
+const groqChats = () => groq.requests.filter((r) => r.path.endsWith("/chat/completions"));
+const lastLocalPrompt = () => ollama.requests.filter((r) => r.path === "/api/chat").at(-1).body.messages.at(-1).content;
 test.before(async () => {
   ollama = await startFakeOllama();
   groq = await startFakeGroq();
@@ -96,7 +100,8 @@ async function setup(t, { sql = null } = {}) {
   fs.writeFileSync(envFile, `GROQ_API_KEY=${FAKE_KEY}\n`);
   groq.requests.length = 0;
   groq.fail = null;
-  groq.respond = (body) => (/Now write ONLY step/.test(body.messages.at(-1).content) ? STEP_2_ANSWER : PLAN_ANSWER);
+  ollama.requests.length = 0;
+  ollama.respond = (body) => (/Now write ONLY step/.test(body.messages.at(-1).content) ? STEP_2_ANSWER : PLAN_ANSWER);
   const config = loadConfig({ ollamaUrl: ollama.url, watchFolders: ["lessons", "projects"], cloud: { url: groq.url } }, { file: null });
   const mentor = new Mentor({ config, root, logDir: path.join(root, "logs"), envFile, deps: sql ? { sql } : {} });
   const teacher = new Teacher(mentor);
@@ -112,6 +117,7 @@ async function setup(t, { sql = null } = {}) {
   t.after(async () => {
     await mentor.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
+    assert.equal(groqChats().length, 0, "M1 Step 3: Groq never received a plan or a build step");
   });
   const last = (type) => events.filter((e) => e.type === type).at(-1)?.data;
   return { mentor, teacher, coworker, planner, events, root, last };
@@ -173,7 +179,7 @@ test("🏗 Build this step: several files in folders, teaching notes, packages, 
   assert.deepEqual(log.at(-1), ["projects/shop-api/db/migrations/001_create_products.sql", "projects/shop-api/db/migrations/002_add_stock.sql"], "001 runs before the new 002");
   assert.ok(p.checks.some((c) => /after 1 earlier migration: it works/.test(c.label)), JSON.stringify(p.checks));
   assert.ok(p.checks.some((c) => /Syntax checked/.test(c.label)));
-  const prompt = groq.requests.at(-1).body.messages.at(-1).content;
+  const prompt = lastLocalPrompt();
   assert.match(prompt, /Now write ONLY step 2: Database connection and products table/);
   assert.match(prompt, /db\/migrations\/001_create_products\.sql/, "the build prompt knows which files exist");
 
@@ -212,7 +218,7 @@ test("your own project open in VS Code (outside CODE_HERO): the plan is made INS
   await waitFor(() => last("project-plan"), 5000, "plan");
   assert.equal(last("project-plan").existing, true);
   assert.equal(planner.current.root, path.resolve(workspace));
-  assert.match(groq.requests.at(-1).body.messages.at(-1).content, /already exists\. Its files:\nbackend\/server\.js/);
+  assert.match(lastLocalPrompt(), /already exists\. Its files:\nbackend\/server\.js/);
 });
 
 test("a too-short idea is refused with an example", async (t) => {

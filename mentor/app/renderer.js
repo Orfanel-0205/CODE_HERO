@@ -983,15 +983,25 @@ function setupButtons() {
   $("btn-watch").onclick = async () => applyStatus(await api.toggleWatch());
   $("btn-lang").onclick = async () => applyStatus(await api.toggleLanguage());
   $("btn-voice").onclick = async () => setVoiceButton(await api.toggleVoice());
-  $("ask-form").onsubmit = (event) => {
+  $("ask-form").onsubmit = async (event) => {
     event.preventDefault();
     const input = $("ask-input");
     const question = input.value.trim();
     if (!question) return;
     interruptSpeech(); // a new question means the old answer can stop talking
-    api.ask(question);
+    const general = generalOn();
+    // M1 Step 3: the line under the box shows the EXACT decision for this question before it's sent.
+    if (general) await updateDestination(question);
+    api.ask(question, { general });
     input.value = "";
+    if (general) setGeneral(false); // a per-question choice: off again after sending
+    else updateDestination();
   };
+  $("btn-general").onclick = () => setGeneral(!generalOn());
+  $("ask-input").addEventListener("input", () => {
+    clearTimeout(ui.previewTimer);
+    ui.previewTimer = setTimeout(() => updateDestination(), 200);
+  });
   $("btn-mic").onclick = toggleRecording;
   // Code with me (Phase 4.5)
   $("btn-code").onclick = () => {
@@ -1139,15 +1149,44 @@ async function toWav16k(blob) {
   return new Uint8Array(buffer);
 }
 
+// ---------- M1 Step 3: "general question, no code" and where the next question goes ----------
+// Off by default, and off again after each question. The line under the ask box always shows the destination,
+// decided in the main process by the same privacy rules as sending (nothing is sent by a preview).
+function generalOn() {
+  return $("btn-general").classList.contains("on");
+}
+
+function setGeneral(on) {
+  const button = $("btn-general");
+  button.classList.toggle("on", on);
+  button.setAttribute("aria-pressed", on ? "true" : "false");
+  $("ask-input").placeholder = on ? "General question, no code (may go to Groq)..." : `Ask ${ui.status?.characterName ?? "Kiritan"} anything...`;
+  updateDestination();
+}
+
+async function updateDestination(question = $("ask-input").value) {
+  const seq = (ui.previewSeq = (ui.previewSeq ?? 0) + 1);
+  try {
+    const d = await api.previewRoute(question, { general: generalOn() });
+    if (!d || seq !== ui.previewSeq) return; // a newer preview is already on its way
+    const line = $("ask-destination");
+    line.textContent = d.text;
+    line.classList.toggle("cloud", Boolean(d.cloud));
+    line.dataset.provider = d.provider ?? "";
+    line.dataset.reason = d.reason ?? "";
+  } catch { /* keep the last line */ }
+}
+
 function applyStatus(status) {
   if (!status) return;
   ui.status = status;
+  updateDestination(); // Groq may have been paused or switched off
   const senior = status.mode === "senior";
   const mode = $("btn-mode");
   mode.textContent = senior ? "★ Senior" : "⚡ Everyday";
   mode.classList.toggle("on", senior);
   mode.title = status.brain?.cloud
-    ? `Groq (${status.brain.model}) answers in both modes. Senior mode makes it think harder before answering.`
+    ? `Your code is answered on this laptop (${status.seniorInstalled && senior ? status.seniorModel : status.everydayModel}). Groq (${status.brain.model}) only answers general questions you mark "no code"; Senior mode makes it think harder.`
     : status.seniorInstalled
       ? "Everyday mode is fast. Senior mode thinks harder."
       : `Senior mode needs ${status.seniorModel}. Install it with: ollama pull ${status.seniorModel}`;
@@ -1160,7 +1199,7 @@ function applyStatus(status) {
   watch.classList.toggle("on", status.screenWatch);
   $("btn-lang").textContent = status.language === "japanese" ? "JP" : "EN";
   $("char-name").textContent = status.characterName;
-  $("ask-input").placeholder = `Ask ${status.characterName} anything...`;
+  if (!generalOn()) $("ask-input").placeholder = `Ask ${status.characterName} anything...`;
 }
 
 function setVoiceButton(on) {

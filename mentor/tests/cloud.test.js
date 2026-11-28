@@ -1,4 +1,6 @@
 // Phase 4.5: Groq as the main brain, Ollama as the backup. Uses a fake Groq and a fake Ollama (offline).
+// M1 Step 3: Groq now answers ONLY general questions you mark "no code" (mentor.ask(q, { general: true })). These
+// tests check Groq's behavior through that path; normal questions, reviews and code stay on this laptop.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -81,10 +83,10 @@ test("the key: read from .env only, placeholder ignored, never put in process.en
   assert.equal(inSandbox.output, "no key in the sandbox");
 });
 
-test("questions and reviews go to Groq; its answer streams, is labeled, and today's usage is counted", async (t) => {
+test("a general question you mark 'no code' goes to Groq: it streams, is labeled, usage is counted; a normal question stays local", async (t) => {
   const { mentor, events, done, root, groqChats, ollamaChats } = await setup(t);
-  assert.ok(events.some((e) => e.type === "info" && /Main brain: Groq \(gpt-oss-120b\)/.test(e.data.message)), "start says which brain is used");
-  mentor.ask("what is a loop?");
+  assert.ok(events.some((e) => e.type === "info" && /Groq \(gpt-oss-120b\) is ready for general questions you mark "no code"\. Your code, files, terminal and screen always stay on this laptop/.test(e.data.message)), "start says what Groq is for (M1 Step 3: no longer the 'main brain')");
+  mentor.ask("what is a loop?", { general: true });
   await waitFor(() => done().length === 1, 5000, "answer");
   const job = done()[0];
   assert.equal(job.brain, "cloud");
@@ -103,12 +105,18 @@ test("questions and reviews go to Groq; its answer streams, is labeled, and toda
   assert.deepEqual([summary.requests, summary.tokens, summary.requestsLeftToday, summary.requestsPerDay], [1, 160, 999, 1000]);
 
   mentor.toggleMode();
-  mentor.ask("explain closures deeply");
+  mentor.ask("explain closures deeply", { general: true });
   await waitFor(() => done().length === 2, 5000, "senior answer");
   assert.equal(groqChats()[1].body.reasoning_effort, "high", "Senior mode makes Groq think harder (no extra download)");
+
+  // M1 Step 3: the same question NOT marked general includes your open file, so it never leaves the laptop.
+  mentor.ask("what is a loop?");
+  await waitFor(() => done().length === 3, 5000, "local answer");
+  assert.equal(done()[2].brain, "local");
+  assert.equal(groqChats().length, 2, "Groq got nothing more");
 });
 
-test("privacy: screen text (Look and screen watch) never goes to Groq", async (t) => {
+test("privacy: screen text (Look and screen watch) never goes to Groq; a general question does", async (t) => {
   const SCREEN_MARKER = "SCREEN_ONLY_TEXT_bank_balance_42";
   const deps = { captureScreen: async () => ({ imageBase64: "iVBORw0KGgo=", lines: [`TypeError: x is not a function ${SCREEN_MARKER}`] }) };
   const { mentor, done, groqChats, ollamaChats } = await setup(t, { deps });
@@ -118,19 +126,19 @@ test("privacy: screen text (Look and screen watch) never goes to Groq", async (t
   await waitFor(() => done().length === 1, 5000, "look");
   mentor.enqueue({ type: "watch", auto: true, errorText: `TypeError: x is not a function ${SCREEN_MARKER}`, screenText: SCREEN_MARKER, app: "Code", quiet: true });
   await waitFor(() => done().length === 2, 5000, "watch");
-  mentor.ask("and now a normal question");
+  mentor.ask("and now a general question", { general: true });
   await waitFor(() => done().length === 3, 5000, "question");
 
   assert.deepEqual(done().map((j) => j.brain), ["local", "local", "cloud"]);
   assert.equal(ollamaChats().length, 2, "both screen jobs were answered on this laptop");
-  assert.equal(groqChats().length, 1, "only the typed question went to Groq");
+  assert.equal(groqChats().length, 1, "only the general question went to Groq");
   assert.ok(!JSON.stringify(groq.requests).includes(SCREEN_MARKER), "the screen text never reached Groq, not even later as context");
 });
 
 test("free limit reached (429): the answer comes from Ollama, Groq pauses, then comes back", async (t) => {
   const { mentor, done, events, groqChats, ollamaChats } = await setup(t);
   groq.fail = { status: 429, retryAfter: "30", message: "Rate limit reached for requests per day" };
-  mentor.ask("first question");
+  mentor.ask("first question", { general: true });
   await waitFor(() => done().length === 1, 5000, "fallback answer");
   assert.equal(done()[0].brain, "local");
   assert.match(done()[0].summary, /Local model answer/);
@@ -141,13 +149,13 @@ test("free limit reached (429): the answer comes from Ollama, Groq pauses, then 
   assert.ok(status.pausedForSeconds > 25 && status.pausedForSeconds <= 30, `paused ${status.pausedForSeconds}s`);
 
   groq.fail = null;
-  mentor.ask("second question");
+  mentor.ask("second question", { general: true });
   await waitFor(() => done().length === 2, 5000, "second answer");
   assert.equal(groqChats().length, 1, "while paused, Groq isn't even asked");
   assert.equal(ollamaChats().length, 2);
 
   mentor.cloudState.pausedUntil = 0; // the 30 seconds are over
-  mentor.ask("third question");
+  mentor.ask("third question", { general: true });
   await waitFor(() => done().length === 3, 5000, "third answer");
   assert.equal(done()[2].brain, "cloud", "Groq is used again after the pause");
 });
@@ -157,7 +165,7 @@ test("connection breaks halfway: the half answer is thrown away and the local mo
   groq.respond = () => "GOOD: This Groq answer will be cut off in the middle of a sentence...";
   groq.fail = { midStream: true };
   groq.chunkDelayMs = 10; // so some pieces really arrive before the break
-  mentor.ask("question");
+  mentor.ask("question", { general: true });
   await waitFor(() => done().length === 1, 5000, "answer");
   const job = done()[0];
   assert.equal(job.brain, "local");
@@ -172,7 +180,8 @@ test("a wrong key switches Groq off with a clear message; Kiritan keeps working 
   const { mentor, done, events, groqChats } = await setup(t, { key: "gsk_wrong_key_000" });
   assert.match(mentor.status().brain.disabledReason, /key isn't valid/);
   assert.ok(events.some((e) => e.type === "info" && /key isn't valid/.test(e.data.message)));
-  mentor.ask("question");
+  // M1 Step 3: a GENERAL question, the only kind that would go to Groq, so the bad key is what keeps it local.
+  mentor.ask("question", { general: true });
   await waitFor(() => done().length === 1, 5000, "answer");
   assert.equal(done()[0].brain, "local");
   assert.equal(groqChats().length, 0, "no chat requests with a known-bad key");
@@ -182,7 +191,7 @@ test("Groq too slow: after the time limit the local model answers", async (t) =>
   const { mentor, done } = await setup(t, { overrides: { cloud: { timeoutSeconds: 0.5 } } });
   groq.fail = { hang: true };
   const started = Date.now();
-  mentor.ask("question");
+  mentor.ask("question", { general: true });
   await waitFor(() => done().length === 1, 5000, "answer");
   assert.equal(done()[0].brain, "local");
   assert.ok(done()[0].notes.some((n) => /took too long/.test(n)));
@@ -193,7 +202,7 @@ test("Stop cancels a Groq answer in under a second, closes the request, and does
   const { mentor, events, ollamaChats } = await setup(t);
   groq.respond = () => "GOOD: ".padEnd(4000, "long answer ");
   groq.chunkDelayMs = 30;
-  mentor.ask("write a very long answer");
+  mentor.ask("write a very long answer", { general: true });
   await waitFor(() => events.some((e) => e.type === "token"), 5000, "streaming");
   const abortedBefore = groq.aborted;
   const t0 = Date.now();
@@ -209,10 +218,10 @@ test("Stop cancels a Groq answer in under a second, closes the request, and does
 test("the key never appears in events, logs, or error messages (even if Groq echoes it)", async (t) => {
   const { mentor, done, events, root } = await setup(t);
   groq.fail = { status: 400, message: `Bad request from key ${FAKE_KEY}` };
-  mentor.ask("question");
+  mentor.ask("question", { general: true }); // M1 Step 3: a general question, so Groq really answers (and echoes the key)
   await waitFor(() => done().length === 1, 5000, "answer");
   groq.fail = null;
-  mentor.ask("another question");
+  mentor.ask("another question", { general: true });
   await waitFor(() => done().length === 2, 5000, "answer 2");
   assert.ok(!JSON.stringify(events).includes(FAKE_KEY), "not in anything sent to the window");
   // Every file in every subfolder, including the audit log (M0 Step 3), once its background writes are done.
@@ -228,27 +237,34 @@ test("the key never appears in events, logs, or error messages (even if Groq ech
   groq.fail = null;
 });
 
-test("Ollama not running: Groq still answers; screen reading explains why it needs Ollama", async (t) => {
+test("Ollama not running: Groq still answers general questions; code questions and screen reading explain why they need Ollama", async (t) => {
   const deps = { captureScreen: async () => ({ imageBase64: "iVBORw0KGgo=", lines: ["hello"] }) };
   const { mentor, done, events } = await setup(t, { overrides: { ollamaUrl: "http://127.0.0.1:9" }, deps });
   assert.equal(mentor.localAvailable, false);
-  assert.ok(events.some((e) => e.type === "info" && /Groq only, with no offline backup/.test(e.data.message)));
+  assert.ok(events.some((e) => e.type === "info" && /only general questions you mark "no code" can be answered \(by Groq\)/.test(e.data.message)));
   assert.ok(events.some((e) => e.type === "ready"), "Kiritan still starts");
-  mentor.ask("question");
+  mentor.ask("question", { general: true });
   await waitFor(() => done().length === 1, 5000, "answer");
   assert.equal(done()[0].brain, "cloud");
   mentor.enqueue({ type: "watch", auto: true, errorText: "TypeError: x", screenText: "x", app: "Code", quiet: true });
   await waitFor(() => events.some((e) => e.type === "job-error"), 5000, "error");
   assert.match(events.find((e) => e.type === "job-error").data.message, /screen text never goes to the cloud/);
+  // M1 Step 3: a normal question includes your code, so it waits for Ollama instead of going to Groq.
+  mentor.ask("why does my code fail?");
+  await waitFor(() => events.filter((e) => e.type === "job-error").length === 2, 5000, "second error");
+  assert.match(events.filter((e) => e.type === "job-error")[1].data.message, /includes your code or project, so it stays on this laptop, and Ollama isn't running/);
 });
 
 test("Groq's answers are fact-checked too, and its hidden reasoning is never shown", async (t) => {
   const { mentor, done } = await setup(t);
   groq.reasoning = "SECRET_REASONING the user probably wants...";
   groq.respond = () => "<think>more SECRET_REASONING</think>GOOD: You fixed it, it works now!\nFIX: Nothing.\nHINT: Keep going.\nTEST IT: Run it.\nSAY: You fixed it!";
-  mentor.ask("did I fix it?");
+  // M1 Step 3: a GENERAL question, so this really checks Groq's answer (a normal question now stays local, and
+  // these checks would pass without Groq answering at all: a false positive, found while updating this test).
+  mentor.ask("did I fix it?", { general: true });
   await waitFor(() => done().length === 1, 5000, "answer");
   const job = done()[0];
+  assert.equal(job.brain, "cloud", "Groq really answered");
   assert.doesNotMatch(job.answer, /SECRET_REASONING|<think>/);
   assert.doesNotMatch(job.answer, /You fixed it/, "an unchecked 'fixed' claim is removed, like with every model");
 });
