@@ -96,3 +96,19 @@ Notes:
 - `style.css` had the same SHA-256 before and after the pass, and the learner's window-settings fingerprint was unchanged.
 - **Red first:** with the committed `style.css` (no fix), the layout suite failed at 380 px ("title AND Accept on screen").
 - Screenshots looked at: `e2e-layout-460-proposal.png`, `e2e-layout-380-proposal.png`, `e2e-layout-380-blocked.png` and the code suite's `e2e-code-gate.png` (the lessons card in the same panel, not pinned at 460 px).
+
+## After Step 2 (2026-11-29): Ollama adapter, registry, router (today's routing), network guard
+
+| Layer | Result |
+|---|---|
+| Unit total | **291 tests: 290 pass, 0 fail, 1 skipped** = 273 + 11 in `router.test.js` + 7 in `network-guard.test.js`. **`npm test` now runs with the network guard**, and no existing test reached a non-local address (after the "own address" fix, m1-plan Step 2 finding 1). |
+| Before the router existed | the 5 routing characterization tests against the **old** `core.js`: **5/5 pass** |
+| Window: stop / teach / smoke / voice / cloud / code / build / audit / sandbox / layout | **14 / 19 / 11 / 26 (+1 timing line) / 10 / 28 / 21 / 13 / 10 / 14 ✔**, all exit 0 |
+| **Window total** | **10 suites, 166 checks, all pass** in one pass (the same as before Step 2) |
+| Real VS Code | **8 ✔**, exit 0 |
+| Real database | **8 tests: 8 pass**, including the real PostgreSQL test; the password never appeared in the raw output |
+
+Notes:
+- One SHA-256 over `core.js`, `cloud.js`, `providers/*.js`, `app/*.js` and `app/style.css` was the same before and after the window pass (nothing the app loads changed during it).
+- The learner's window-settings fingerprint was unchanged (`0f8de15f…`).
+- Red check: without `--import`, the guard's wiring test fails (so it really checks `npm test`'s setup).

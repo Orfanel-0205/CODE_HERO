@@ -148,6 +148,14 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
     - `cloud.js` is the thin compatibility layer (same exports), so `core.js` and the bench are unchanged.
     - Fakes: `tests/helpers/fake-openai.js` is the generic one; `fake-groq.js` wraps it.
     - **Write characterization tests against the old code before moving code.** That's how the split-tag bug was found.
+  - **Step 2 (done 2026-11-29; today's routing, unchanged):**
+    - `providers/ollama.js` is Ollama with the cloud clients' shape. `providers/registry.js` builds the providers from `config.cloud` + `.env`. An unknown provider name means no cloud provider (fail closed, one warning).
+    - `providers/router.js` has `chooseRoute()` and `LOCAL_ONLY_KINDS`. `chooseBrain()` delegates and adds `provider`.
+    - `core.js` has `mentor.providers` and `mentor.ollama`, and no direct `ai.*` model calls.
+  - **The test network guard:** `npm test` loads `tests/helpers/network-guard.mjs` through `--import`.
+    - A connection to a non-local address fails the test, even when the code swallows the error. "Local" means loopback plus this machine's own addresses (the bridge test needs that).
+    - Running a single file needs `node --test --import ./tests/helpers/network-guard.mjs tests/x.test.js`.
+    - **Never wrap a real check in `expectBlocked` to silence the guard:** it would pass for the wrong reason.
   - **The Accept-button fix (2026-11-28):**
     - `#proposal-panel > .row` is sticky, plus a scroll-state container query, so the solid band shows only while pinned. CSS only.
     - Window suite #10 is `tests/e2e/layout.e2e.mjs` (460 px + 380 px). Window tests can set their size with their own `MENTOR_WINDOW_FILE`.

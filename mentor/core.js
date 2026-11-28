@@ -13,7 +13,10 @@ import path from "node:path";
 import crypto from "node:crypto";
 
 import * as ai from "./ai.js";
-import { createGroq, readApiKey, describeCloudError, cloudMaxTokens, fitMaxTokens, CloudError, DEFAULT_ENV_FILE } from "./cloud.js";
+import { describeCloudError, cloudMaxTokens, fitMaxTokens, CloudError, DEFAULT_ENV_FILE } from "./cloud.js";
+import { createRegistry } from "./providers/registry.js";
+import { chooseRoute } from "./providers/router.js";
+import { describeProviderError } from "./providers/errors.js";
 import { createSqlChecker, readDatabaseUrl, usesExamplePassword } from "./db.js";
 import * as prompts from "./prompts.js";
 import * as screen from "./screen.js";
@@ -40,8 +43,8 @@ export const LOG_DIR = path.join(MENTOR_DIR, "logs");
 const MAX_WAITING_REQUESTS = 10;
 
 // Privacy rule: jobs that contain text read from your SCREEN never go to the cloud.
-// This is fixed in code on purpose (not a setting), and a test checks it.
-export const LOCAL_ONLY_KINDS = new Set(["screenshot", "watch"]);
+// This is fixed in code on purpose (not a setting), and a test checks it. It lives in the router (M1 Step 2).
+export { LOCAL_ONLY_KINDS } from "./providers/router.js";
 
 // Folders that are never reviewed (installed packages, build output, and so on).
 const IGNORED_FOLDERS = new Set([
@@ -227,9 +230,11 @@ export class Mentor extends EventEmitter {
     super();
     this.config = config ?? loadConfig();
     this.config.cloud ??= { ...DEFAULT_CONFIG.cloud };
-    // The cloud brain (Groq) exists only when a key was found. The key stays inside cloud.js.
-    const apiKey = this.config.cloud.enabled ? readApiKey(envFile) : null;
-    this.cloud = deps.cloud ?? (apiKey ? createGroq({ apiKey, url: this.config.cloud.url }) : null);
+    // M1 Step 2: the providers come from the registry. Ollama (this laptop) always; the cloud brain (Groq) only when
+    // a key was found. The key goes straight from .env into the client and stays there.
+    this.providers = createRegistry({ config: this.config, envFile, cloudClient: deps.cloud });
+    this.ollama = this.providers.local;
+    this.cloud = this.providers.cloud;
     this.cloudState = { pausedUntil: 0, disabledReason: null, limits: null, lastFallback: null };
     // SQL checks (Phase 4.6): a limited user in a separate test database; every check is rolled back.
     const databaseUrl = readDatabaseUrl(envFile);
@@ -394,13 +399,16 @@ export class Mentor extends EventEmitter {
     };
   }
 
-  /** Decides where one job goes. Screen text and images always stay on this laptop. */
+  /** Decides where one job goes (providers/router.js). Screen text and images always stay on this laptop. */
   chooseBrain(kind, messages = []) {
-    if (!this.cloud) return { cloud: false, reason: "no-key" };
-    if (LOCAL_ONLY_KINDS.has(kind)) return { cloud: false, reason: "screen-text-stays-local" };
-    if (messages.some((m) => m.images?.length || Array.isArray(m.content))) return { cloud: false, reason: "images-stay-local" };
-    if (!this.cloudReady()) return { cloud: false, reason: this.cloudState.disabledReason ? "cloud-off" : "cloud-paused" };
-    return { cloud: true, reason: "cloud" };
+    return chooseRoute({
+      kind,
+      messages,
+      cloud: this.cloud ? (this.cloud.provider ?? "groq") : null,
+      cloudReady: this.cloudReady(),
+      cloudOff: Boolean(this.cloudState.disabledReason),
+      local: this.ollama.provider,
+    });
   }
 
   /** After a Groq failure: pause it (limit, outage) or switch it off (bad key) and say so once. */
@@ -482,6 +490,7 @@ export class Mentor extends EventEmitter {
 
   async start({ watch = true, warmUp = true } = {}) {
     this.openAudit();
+    if (this.providers.cloudProblem) this.info(`⚠ ${this.providers.cloudProblem}`, "warn"); // fail closed, said once
     try {
       await this.checkOllama();
     } catch (err) {
@@ -511,7 +520,7 @@ export class Mentor extends EventEmitter {
 
   async checkOllama() {
     try {
-      this.state.installedModels = await ai.listModels(this.config.ollamaUrl);
+      this.state.installedModels = await this.ollama.listModels();
     } catch {
       throw new Error(`Can't reach Ollama at ${this.config.ollamaUrl}. Start the Ollama app (or run: ollama serve), then try again.`);
     }
@@ -629,7 +638,7 @@ export class Mentor extends EventEmitter {
     this.info(`· Loading ${this.config.everydayModel} into memory. The first time takes about a minute...`);
     try {
       await this.useOnlyThisModel(this.config.everydayModel);
-      await ai.load(this.config.ollamaUrl, this.config.everydayModel, this.keepAlive());
+      await this.ollama.load(this.config.everydayModel, this.keepAlive());
       if (!this.state.busy) this.emit("ready");
     } catch (err) {
       this.emit("job-error", { message: friendlyError(err) });
@@ -653,7 +662,7 @@ export class Mentor extends EventEmitter {
     await this.audit.flush(); // every queued record is on disk before Kiritan exits
     // Free your GPU right away instead of waiting for the model to time out.
     if (this.state.loadedModel) {
-      await Promise.race([ai.unload(this.config.ollamaUrl, this.state.loadedModel).catch(() => {}), wait(1500)]);
+      await Promise.race([this.ollama.unload(this.state.loadedModel).catch(() => {}), wait(1500)]);
     }
   }
 
@@ -1544,7 +1553,7 @@ export class Mentor extends EventEmitter {
   async thinkSetting(model) {
     if (!this.state.capabilities.has(model)) {
       try {
-        const info = await ai.show(this.config.ollamaUrl, model);
+        const info = await this.ollama.show(model);
         this.state.capabilities.set(model, info.capabilities ?? []);
       } catch {
         this.state.capabilities.set(model, []);
@@ -1621,8 +1630,9 @@ export class Mentor extends EventEmitter {
         } catch (err) {
           if (!(err instanceof CloudError) || signal?.aborted) throw err;
           this.cloudFailed(err);
-          fallbackNote = `☁ ${describeCloudError(err)}, so this answer came from ${model} on your laptop.`;
-          if (!this.localAvailable) throw new Error(`${describeCloudError(err)}, and Ollama isn't running, so nobody can answer right now. Start the Ollama app as a backup.`);
+          const why = describeProviderError(err, this.cloud.label ?? "Groq"); // Groq's words are unchanged
+          fallbackNote = `☁ ${why}, so this answer came from ${model} on your laptop.`;
+          if (!this.localAvailable) throw new Error(`${why}, and Ollama isn't running, so nobody can answer right now. Start the Ollama app as a backup.`);
           this.info(fallbackNote, "warn");
           this.emit("job-reset", { model, hadPartial: streamed }); // new label, and throw away any half answer
           streamed = false;
@@ -1637,8 +1647,7 @@ export class Mentor extends EventEmitter {
         await this.useOnlyThisModel(model);
         const think = await this.thinkSetting(model);
         if (signal?.aborted) throw abortError();
-        raw = await ai.chat({
-          url: this.config.ollamaUrl,
+        raw = await this.ollama.chat({
           model,
           messages,
           keepAlive: this.keepAlive(),
@@ -1760,7 +1769,7 @@ export class Mentor extends EventEmitter {
   // Keeps only one AI model in memory at a time, so your laptop stays fast.
   async useOnlyThisModel(model) {
     if (this.state.loadedModel && this.state.loadedModel !== model) {
-      try { await ai.unload(this.config.ollamaUrl, this.state.loadedModel); } catch { /* it may already be gone */ }
+      try { await this.ollama.unload(this.state.loadedModel); } catch { /* it may already be gone */ }
     }
     this.state.loadedModel = model;
   }
