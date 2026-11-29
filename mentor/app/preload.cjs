@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld("mentor", {
   fullReview: () => ipcRenderer.invoke("mentor:full-review"),
   look: () => ipcRenderer.invoke("mentor:look"),
   explainProblem: () => ipcRenderer.invoke("mentor:explain-problem"),
+  diagnostics: () => ipcRenderer.invoke("mentor:diagnostics"), // voice engine device + power source (facts only)
   teach: (action, payload) => ipcRenderer.invoke("mentor:teach", action, payload),
   code: (action, payload) => ipcRenderer.invoke("mentor:code", action, payload),
   plan: (action, payload) => ipcRenderer.invoke("mentor:plan", action, payload),

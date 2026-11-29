@@ -46,7 +46,7 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
   - The brain keeps `mentor.editor` (open file, unsaved content, selection, diagnostics) and `mentor.lastTerminal`.
   - After changing the extension: `cd kiritan-vscode && node scripts/package.mjs && code --install-extension dist/kiritan-vscode-<version>.vsix --force` (currently 0.4.0). Bump the version for real releases. VS Code must reload to run the new version.
   - `lessons/phase-1-javascript/jsconfig.json` plus root `@types/node` make VS Code flag `print` as an error.
-  - Real-VS-Code test: `node mentor/tests/e2e/vscode.e2e.mjs` (it opens `hello.js` in the user's VS Code).
+  - Real-VS-Code test: `node mentor/tests/e2e/vscode.e2e.mjs`. Since 2026-11-29 it runs in its own dedicated VS Code instance and never opens anything in the user's VS Code.
 - **Phase 3 (2026-11-11):**
   - `teaching.js` (the Teacher) runs Review/Teach/Pair/Debug modes plus the hint ladder, and saves state in `logs/teaching.json`. `hints.js` enforces the levels. `analysis.js` (acorn) detects concepts and 6 beginner mistakes.
   - `curriculum/` holds the hand-written concept cards and error cards. **When adding a card or question, run `npm test`:** examples and output answers are executed.
@@ -74,7 +74,7 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
     - The bridge now has `GET /events` (a long poll for proposals) and `POST /proposal` (the extension reports back). Only the extension edits files when VS Code is connected.
   - **Lesson learned:** writing JS through bash heredocs or `node -e` mangled backslashes (`\\d` → `\d`, `\r\n` → real line breaks) and broke code silently twice. **Write code files with the Write/Edit tools, never shell strings.**
   - Window tests get their own window file and web storage: `cdp.mjs` passes `MENTOR_WINDOW_FILE` and `MENTOR_SESSION_DATA_DIR`, and only `sessionData` moves, so the single-instance lock is unchanged (fixed 2026-11-28, before M1 Step 1). The learner's `cache/window.json` and localStorage never affect a test and are never overwritten; the code suite checks both with `personalWindowState()`. Before this fix they were shared, and a narrowed real window broke a test.
-  - The VS Code e2e uses its own `_e2e-vscode-<id>` copy of the print bug (a new folder each run). The learner's real hello.js may already be fixed.
+  - The VS Code e2e uses its own `_e2e-vscode-<id>` copy of the print bug (a new folder each run, opened in a dedicated VS Code instance). The learner's real hello.js may already be fixed.
 - **Phase 4.6 (2026-11-13 → 19), "a senior pair coder": file trees, code, PostgreSQL, live comments, teach the terms:**
   - `live.js` (LiveCommentator): acorn names constructs with TERMS meanings and flags SQL built from strings as SQL injection. It emits "live" events and pushes them to VS Code (end-of-line decorations, setting `kiritan.liveComments`). Only new keys are announced; keys are stable across line moves.
   - `db.js`: the `pg` 8.23.1 checker for `KIRITAN_DATABASE_URL` in mentor/.env (user `kiritan_checker`, database `kiritan_sandbox` on the learner's **PostgreSQL 18**, port 5432, pgAdmin 4 installed). It wraps every check in BEGIN … ROLLBACK, strips BEGIN/COMMIT lines while keeping line numbers, and hides the password.
@@ -222,12 +222,27 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
       - Window tests write nothing in the real `mentor/cache` any more. `MENTOR_CACHE_DIR` moves settings.json, the portrait cache and the VOICEVOX pid file.
       - `cdp.mjs` `testProfileEnv` sets `MENTOR_TEST_ROOT`. Then `app/paths.js` makes the app refuse to start (exit 78) if any write path, or a missing override, would land outside the test folders. A test's own paths must be inside the system temp folder.
       - The voice suite checks that the real settings.json keeps the same bytes and the same time.
-      - Not covered (measured with a live file watcher during a full pass, 2026-11-29):
-        - Electron's `%APPDATA%\code-hero-mentor\lockfile` is created and deleted once per launch; nothing else in that folder is written.
-        - `~/.code-hero/bridge.json` is created and deleted by stop, smoke, build (first launch) and vscode. The learner's REAL VS Code extension connects to those test apps within about 2 s and sends the open file.
-        - Proposed, not done: `MENTOR_NO_BRIDGE` for stop and smoke, and a test-only bridge file for build. vscode remains the intentional exception.
-      - The launcher's early-stop cleanup kills the whole process tree (`taskkill /T /F`) and retries the delete for up to 5 s. Without that, a crashed test left its temp folder 3 of 3 times.
-      - The voice timeout (2026-11-29 12:02–12:09) is an UNRESOLVED intermittent failure, correlated only with a run below ~20% battery. It's not labeled flaky. Stage timing is in m2-baseline.md.
+      - **Bridge isolation (the learner's approved follow-up, 2026-11-29):**
+        - Every window launch gets its own bridge file (`MENTOR_BRIDGE_FILE`, a default in `testProfileEnv`). `app/paths.js` refuses a test profile whose bridge would use the real `~/.code-hero/bridge.json`.
+        - stop and smoke run with `MENTOR_NO_BRIDGE`. `checkNoEditorContext` proves:
+          - netstat shows no listener except the DevTools port;
+          - no bridge file was created;
+          - no editor context arrived;
+          - no editor phrases appear in AI requests (smoke reaches the real Ollama through `tests/helpers/recording-proxy.js`).
+        - build reads its own bridge file. `GET /stats` (test profiles only, token required) counts every request at the bridge's first line, rejected ones too, and keeps context metadata only (never content).
+        - vscode starts a DEDICATED VS Code instance (`tests/e2e/vscode-instance.mjs`):
+          - its own `--user-data-dir` / `--extensions-dir`;
+          - the extension loaded via `--extensionDevelopmentPath`;
+          - `KIRITAN_BRIDGE_FILE` (`lib.bridgeFilePath`);
+          - no `VSCODE_*`/`ELECTRON_*` env (`VSCODE_IPC_HOOK_CLI` would forward `code` to the learner's window);
+          - workspace trust and Git off;
+          - a fixture with a random marker plus a copy of the lessons' jsconfig (without it, VS Code reports no `print` problem).
+        - It NEVER opens anything in the learner's VS Code. The learner's installed extension doesn't need updating: without the variable it behaves as before.
+      - Still touched, measured with a live watcher: Electron's `%APPDATA%\code-hero-mentor\lockfile` (create and delete per launch). Read-only: `mentor/cache/sandbox-firewall.json` (the T2 check). One unidentified directory read of `mentor/logs/audit` (access time only, no write). The VOICEVOX engine's temp dictionary files live in its own profile.
+      - The launcher's early-stop cleanup kills the whole process tree (`taskkill /T /F`) and retries the delete for up to 5 s. Window suite `cleanup.e2e.mjs` is the regression test. A real console Ctrl+C is NOT verified (same function).
+      - The voice timeout (2026-11-29 12:02–12:09) is an UNRESOLVED intermittent failure, correlated only with a run below ~20% battery. It's not labeled flaky.
+        - stop, smoke and voice print voice diagnostics on every run (`voiceDiagnostics`): battery, power source, the engine's device from its own log (`voicevox.engineDiagnostics`; "unavailable" when the app didn't start the engine), readiness and stage timings.
+        - Never change timeouts or pick a GPU as a fix without evidence.
 - After changing any UI, look at a screenshot from the e2e test. A test once passed while the evidence bar was invisible.
 - **Test safety (the learner's rule, 2026-11-29):**
   - Passing assertions don't establish side-effect isolation.

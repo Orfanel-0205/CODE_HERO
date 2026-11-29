@@ -21,7 +21,8 @@ const os = require("node:os");
 const path = require("node:path");
 const lib = require("./lib");
 
-const BRIDGE_FILE = path.join(os.homedir(), ".code-hero", "bridge.json");
+// Normally ~/.code-hero/bridge.json. Only a dedicated test VS Code instance sets KIRITAN_BRIDGE_FILE (lib.bridgeFilePath).
+const BRIDGE_FILE = lib.bridgeFilePath(process.env, os.homedir());
 const VERSION = require("./package.json").version;
 
 let output;

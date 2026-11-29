@@ -132,3 +132,69 @@ Stage timing came from a harness that observes the window (status messages, port
 - **Unverified mechanism:** VOICEVOX picks "GPU 0" for DirectML and lists the NVIDIA card, the Intel UHD (128 MiB) and a software renderer. The app discards the engine's output, so the device used in the failed run is unknown. The failed run's GPU averages are diluted (the suite ran twice as long), so they don't prove anything about the device.
 - **Classification:** **unresolved intermittent failure, correlated with a low-battery period.** The tests' timing assumptions hold with wide margins under normal conditions, and there is no evidence of an application error (no errors were logged, and speech was still progressing). Not labeled a flaky test.
 - **To diagnose a recurrence:** note the power source and charge level, keep the engine's device lines, and run the stage harness.
+
+## Follow-up after review (2026-11-29): bridge isolation, voice diagnostics, cleanup regression test
+**Approved by the learner:**
+- bridge off for stop and smoke;
+- a test-only bridge file for build;
+- a dedicated VS Code instance for the real-VS-Code suite;
+- voice diagnostics;
+- a regression test for the crash cleanup;
+- one separate commit on top of `a4fd7a2`, which stays untouched.
+
+- **Bridge:**
+  - Every window launch gets its own bridge file (`MENTOR_BRIDGE_FILE`, set by `testProfileEnv`). `app/paths.js` makes a test profile refuse to start if its bridge would use the real file. `main.js` passes the file to `startBridge`.
+  - `bridge.js` counts every request at its first line, rejected ones too. `GET /stats` exists only in a test profile, needs the token, and keeps context metadata only (path, workspace folders, size).
+- **stop and smoke** run with the bridge off. `checkNoEditorContext` checks:
+  - netstat shows no listening port except the DevTools port;
+  - no bridge file was created;
+  - no editor events, file, selection or problems arrived;
+  - no editor-only phrase appears in any AI request. smoke reaches the real Ollama through `tests/helpers/recording-proxy.js`, which keeps bodies in memory only.
+- **build** reads its own bridge file and checks that the bridge received exactly its 2 `/context` messages, all answered 200, and nothing else.
+- **vscode** runs a dedicated instance (`tests/e2e/vscode-instance.mjs`):
+  - its own `--user-data-dir` and `--extensions-dir`;
+  - the extension from source (`--extensionDevelopmentPath`), found through `KIRITAN_BRIDGE_FILE` (`kiritan-vscode/lib.js` `bridgeFilePath`);
+  - no `VSCODE_*` or `ELECTRON_*` variables;
+  - workspace trust and Git off;
+  - a fixture folder with a random marker and a copy of the lessons' `jsconfig.json`.
+
+  It checks that the marker arrived, that every context came from the test workspace, that every `/context` was accepted, that nothing was rejected, and that the real bridge file never appeared. Afterwards, the instance's processes and profile are gone.
+- **Voice diagnostics** (stop, smoke, voice; printed on every run):
+  - battery level and charging state (the window's Battery API), and the power source (Electron `powerMonitor`);
+  - the engine's device from its own log, kept to device lines only (`voicevox.engineDiagnostics`; "unavailable" when the app didn't start the engine);
+  - engine readiness and stage timings.
+
+  Example from a passing run: battery 57% (not charging), on battery; DirectML (device_id=0) on "NVIDIA GeForce RTX 4050 Laptop GPU"; engine ready after 4.1 s. No timeout was changed and no GPU was chosen.
+- **Cleanup:** `tests/e2e/cleanup.e2e.mjs` (window suite #11) crashes a test right after launch, twice, and checks that its temp folder and processes are gone.
+
+| Layer | Result |
+|---|---|
+| Unit total | **381 tests: 380 pass, 0 fail, 1 skipped** = 375 + 6 (bridge 1, app paths 2, voice engine 2, extension lib 1) |
+| Window: stop / teach / smoke / voice / cloud / code / build / audit / sandbox / layout / cleanup | **18 / 19 / 15 / 29 (+1 timing line) / 17 / 28 / 25 / 13 / 10 / 15 / 6 ✔**, all exit 0 |
+| **Window total** | **11 suites, 195 checks, all pass** in one pass |
+| Real VS Code (dedicated instance) | **15 ✔**, exit 0 |
+| Real database | **8 tests: 8 pass**; the password never appeared in the raw output |
+| Audit chain (the learner's real log) | **18 records**, every one signed and chained; the anchor matches record #18 |
+
+Notes:
+- **Real data, watched live during the full pass:**
+  - The only events were Electron's `lockfile`: 36, which is 18 launches.
+  - **Zero events** for `~/.code-hero/bridge.json` (before: 4 writes per pass), `mentor/cache`, `mentor/logs`, `%APPDATA%\CODE_HERO` and `%LOCALAPPDATA%\CODE_HERO`.
+  - The snapshots of those locations are unchanged since before the first isolation run.
+  - The learner's `~/.vscode/argv.json` and installed extensions are unchanged.
+  - No Electron, voice-engine or test VS Code process and no test temp folder was left.
+  - The code hashes (app, tests, extension) were the same before and after, and the window fingerprint is unchanged.
+- **Red checks** (each restored, verified by hash):
+  - Counting only accepted requests, dropping the bridge file from the guard, and ignoring `KIRITAN_BRIDGE_FILE`: 5 unit tests red.
+  - E1, stop with the bridge on: the port check went red ("also: 127.0.0.1:53515").
+  - E2, a foreign context sent to the vscode suite's test bridge: the workspace check went red ("1 from anywhere else").
+- **Changed checks:**
+  - stop +4 and smoke +4 (bridge off);
+  - build +3 (its own bridge file, exact counts, its own contexts);
+  - vscode rewritten, 8 → 15 checks; the old switch from the real lesson file is now a switch between two fixture files;
+  - cleanup is new.
+- **Found while implementing:**
+  - (a) Measured: without a copy of the lessons' `jsconfig.json` inside the fixture folder, VS Code's checker reported no `print` problem in the dedicated instance (the first run failed only that step; the copy fixed it).
+  - (b) During one focused run the watcher saw two **access-time** events (Windows tracks access times here: `DisableLastAccess = 2`) with no write: `mentor/cache/sandbox-firewall.json`, read by the sandbox's firewall check by design, and one directory read of `mentor/logs/audit` when a vscode run ended, by an **unidentified** process. Git was then turned off in the test instance. No such event happened during the full pass.
+  - (c) The stage "audio playing" is the browser's real start of sound. The stop suite stops speech right after `play()`, so its first answer has none.
+- **Not verified:** a real console Ctrl+C (the cleanup suite prints this as a note, not a check).

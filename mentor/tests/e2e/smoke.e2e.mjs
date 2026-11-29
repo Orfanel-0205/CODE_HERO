@@ -6,8 +6,9 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { launchApp, RECORD_SPEECH, check, ROOT, MENTOR } from "./cdp.mjs";
+import { launchApp, RECORD_SPEECH, check, ROOT, MENTOR, installRecorder, checkNoEditorContext, voiceDiagnostics, fileState, REAL_BRIDGE_FILE } from "./cdp.mjs";
 import { HELLO_WITH_PRINT } from "../helpers/incident.js";
+import { startRecordingProxy } from "../helpers/recording-proxy.js";
 import { loadConfig } from "../../core.js";
 
 // Precondition: this suite needs the REAL local AI. Say so clearly instead of timing out after 3 minutes
@@ -40,12 +41,18 @@ const sampleOnce = () => new Promise((resolve) => {
 });
 const sampler = setInterval(sampleOnce, 2000);
 
-const app = await launchApp({ port: 9242 });
+// The bridge is OFF (this suite never needs VS Code), and the real Ollama is reached through a recording proxy, so
+// the test can check that no editor-derived text was sent (bridge isolation, 2026-11-29).
+const startedAt = Date.now();
+const realBridgeBefore = fileState(REAL_BRIDGE_FILE);
+const proxy = await startRecordingProxy(ollamaUrl);
+const app = await launchApp({ env: { MENTOR_NO_BRIDGE: "1", MENTOR_OLLAMA_URL: proxy.url }, port: 9242 });
 const { evaluate, waitFor } = app;
 let failed = false;
 
 try {
   console.log("Smoke e2e (real AI + real voice)");
+  await installRecorder(app);
   await waitFor("ready", `/Ready!/.test(document.getElementById("status").textContent)`, 180000);
   await evaluate(RECORD_SPEECH);
   await waitFor("portrait", `!document.getElementById("portrait").classList.contains("hidden")`, 60000);
@@ -87,12 +94,18 @@ try {
   const lang = await evaluate(`(async () => { applyStatus(await window.mentor.toggleLanguage()); return document.getElementById("btn-lang").textContent; })()`);
   await evaluate(`(async () => applyStatus(await window.mentor.toggleLanguage()))()`);
   check(watchOn.includes("on") && lang === "JP", "screen watch and EN/JP toggles still work");
+
+  // Bridge isolation: no VS Code context can reach this test app, and none was sent to the real AI.
+  await checkNoEditorContext(app, { devtoolsPort: 9242, aiTexts: proxy.bodies(), realBridgeBefore });
   check(app.pageErrors.length === 0, `no errors inside the window${app.pageErrors.length ? `: ${app.pageErrors.join(" | ")}` : ""}`);
 } catch (err) {
   failed = true;
   console.error(`  ✖ ${err.message}`);
 } finally {
+  // Printed on every run (pass or fail), so a failed run can be compared with passing ones.
+  console.log(await voiceDiagnostics(app, { since: startedAt }).catch(() => "  voice diagnostics: unavailable (the window was already closed)"));
   const quitOk = await app.quit();
+  await proxy.close();
   clearInterval(sampler);
   fs.rmSync(testDir, { recursive: true, force: true });
   console.log(quitOk ? "  ✔ app quit cleanly" : "  ✖ app had to be killed");

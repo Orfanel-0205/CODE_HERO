@@ -5,18 +5,23 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { launchApp, RECORD_SPEECH, check } from "./cdp.mjs";
+import { launchApp, RECORD_SPEECH, check, installRecorder, checkNoEditorContext, voiceDiagnostics, fileState, REAL_BRIDGE_FILE } from "./cdp.mjs";
 import { startFakeOllama } from "../helpers/fake-ollama.js";
 
 const fake = await startFakeOllama();
 const out = path.join(import.meta.dirname, "..", "..", "bench", "results");
 fs.mkdirSync(out, { recursive: true });
-const app = await launchApp({ env: { MENTOR_OLLAMA_URL: fake.url }, port: 9241 });
+const startedAt = Date.now();
+const realBridgeBefore = fileState(REAL_BRIDGE_FILE);
+// The bridge is OFF: this suite never needs VS Code (bridge isolation, 2026-11-29: with it on, your normal VS Code
+// connected to the test app and sent it your open file).
+const app = await launchApp({ env: { MENTOR_OLLAMA_URL: fake.url, MENTOR_NO_BRIDGE: "1" }, port: 9241 });
 const { evaluate, waitFor } = app;
 let failed = false;
 
 try {
   console.log("Stop e2e (fake AI, real window + voice)");
+  await installRecorder(app);
   await waitFor("ready", `/Ready!/.test(document.getElementById("status").textContent) || document.getElementById("status").textContent.includes("voice is ready")`, 60000);
   await evaluate(RECORD_SPEECH);
   await waitFor("voice engine ready", `!document.getElementById("portrait").classList.contains("hidden")`, 60000);
@@ -71,11 +76,16 @@ try {
   check(await evaluate(`document.querySelectorAll("#review-body .chip.incorrect").length`) >= 1, "finding labels show as colored chips");
   check(await evaluate(`document.getElementById("btn-review-mode").textContent.includes("Learning")`), "Full review didn't change the mode");
   await app.screenshot(path.join(out, "e2e-full-review.png"));
+
+  // 5. Bridge isolation: no VS Code context can reach this test app.
+  await checkNoEditorContext(app, { devtoolsPort: 9241, aiTexts: fake.requests.filter((r) => r.path === "/api/chat").map((r) => JSON.stringify(r.body)), realBridgeBefore });
   check(app.pageErrors.length === 0, `no errors inside the window${app.pageErrors.length ? `: ${app.pageErrors.join(" | ")}` : ""}`);
 } catch (err) {
   failed = true;
   console.error(`  ✖ ${err.message}`);
 } finally {
+  // Printed on every run (pass or fail), so a failed run can be compared with passing ones.
+  console.log(await voiceDiagnostics(app, { since: startedAt }).catch(() => "  voice diagnostics: unavailable (the window was already closed)"));
   const quitOk = await app.quit();
   console.log(quitOk ? "  ✔ app quit cleanly" : "  ✖ app had to be killed");
   await fake.close();

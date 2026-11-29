@@ -2,7 +2,7 @@
 // This is Electron's "main process". It runs Node.js, owns the window,
 // and connects the window to the mentor's brain (core.js).
 
-import { app, BrowserWindow, globalShortcut, ipcMain, screen } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, powerMonitor, screen } from "electron";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -402,6 +402,12 @@ ipcMain.handle("mentor:speech-speed", (_event, value) => {
   return speechSpeed;
 });
 ipcMain.handle("mentor:explain-problem", () => { mentor.explainCurrentProblem(); });
+// Voice diagnostics (2026-11-29, for an unresolved intermittent voice timeout): facts only, nothing is changed.
+// The engine's device comes from its own log, and only when THIS app started the engine.
+ipcMain.handle("mentor:diagnostics", () => ({
+  voiceEngine: voicevox.engineDiagnostics(),
+  onBatteryPower: typeof powerMonitor.isOnBatteryPower === "function" ? powerMonitor.isOnBatteryPower() : null,
+}));
 ipcMain.handle("mentor:ask", (_event, question, options) => {
   const text = String(question ?? "").slice(0, 2000);
   // M1 Step 3: only an explicit true counts as "general, no code" (per question); anything else stays local.
@@ -500,9 +506,11 @@ app.whenReady().then(async () => {
   voiceReady = startVoice();
   setInterval(sampleResources, 5000).unref?.();
   setupVoiceInput();
-  if (config.vscode.enabled && !process.env.MENTOR_NO_BRIDGE) { // tests can turn the bridge off
+  if (config.vscode.enabled && PATHS.bridgeFile) { // tests can turn the bridge off (MENTOR_NO_BRIDGE)
     try {
-      bridge = await startBridge(mentor);
+      // Tests use their own bridge file (MENTOR_BRIDGE_FILE), so your normal VS Code never finds a test app, and get a
+      // counting endpoint (/stats) to check what really arrived. Your real Kiritan uses ~/.code-hero/bridge.json.
+      bridge = await startBridge(mentor, { file: PATHS.bridgeFile, statsEndpoint: Boolean(process.env.MENTOR_TEST_ROOT) });
       send("info", { message: "· Ready for VS Code. Install the Kiritan extension to connect it." });
     } catch (err) {
       send("info", { message: `Couldn't open the VS Code bridge: ${err.message}`, level: "warn" });

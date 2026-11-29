@@ -22,16 +22,28 @@ const MAX_BODY_BYTES = 512 * 1024;
 const VERSION = 1;
 
 /**
- * Starts the bridge for a Mentor. Returns { port, file, close() }.
- * file: where the extension finds the port and token (tests use a temporary one).
+ * Starts the bridge for a Mentor. Returns { port, file, stats, close() }.
+ * file: where the extension finds the port and token (tests use a temporary one: MENTOR_BRIDGE_FILE).
+ * statsEndpoint: tests only (the app turns it on with a test profile). Adds GET /stats (token required), so a test can
+ *   check what really arrived. Never on for the learner's real Kiritan.
  */
-export async function startBridge(mentor, { file = BRIDGE_FILE, port = 0 } = {}) {
+export async function startBridge(mentor, { file = BRIDGE_FILE, port = 0, statsEndpoint = false } = {}) {
   const token = crypto.randomBytes(32).toString("hex");
   const expectedAuth = Buffer.from(`Bearer ${token}`);
   let actualPort = 0;
+  // Counted at the very first line of every request, BEFORE any check, so rejected requests count too (M2 test
+  // isolation). For /context only metadata is kept (file path, workspace folders, size), never the content.
+  const stats = { received: 0, byRoute: {}, byStatus: {}, contexts: [], statsRequests: 0 };
 
   const server = http.createServer(async (req, res) => {
+    const route = String(req.url ?? "").split("?")[0];
+    if (statsEndpoint && route === "/stats") stats.statsRequests++;
+    else {
+      stats.received++;
+      stats.byRoute[route] = (stats.byRoute[route] ?? 0) + 1;
+    }
     const reply = (status, body) => {
+      if (route !== "/stats" || !statsEndpoint) stats.byStatus[status] = (stats.byStatus[status] ?? 0) + 1;
       res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end(JSON.stringify(body));
     };
@@ -50,6 +62,7 @@ export async function startBridge(mentor, { file = BRIDGE_FILE, port = 0 } = {})
       if (req.method === "GET" && req.url === "/health") {
         return reply(200, { ok: true, app: "kiritan", version: VERSION, characterName: mentor.config.characterName });
       }
+      if (statsEndpoint && req.method === "GET" && route === "/stats") return reply(200, stats);
       if (req.method === "GET" && req.url.startsWith("/events")) {
         // A long request: it waits up to 25 s for something new for the editor (like a proposal).
         const after = Number(new URL(req.url, "http://127.0.0.1").searchParams.get("after"));
@@ -65,6 +78,12 @@ export async function startBridge(mentor, { file = BRIDGE_FILE, port = 0 } = {})
 
       if (req.url === "/context") {
         mentor.setEditorContext(body);
+        stats.contexts.push({
+          file: typeof body.file === "string" ? body.file.slice(0, 500) : null,
+          workspaceFolders: Array.isArray(body.workspaceFolders) ? body.workspaceFolders.slice(0, 10).map((f) => String(f).slice(0, 500)) : [],
+          bytes: typeof body.content === "string" ? body.content.length : null,
+        });
+        if (stats.contexts.length > 50) stats.contexts.shift();
         return reply(200, { ok: true });
       }
       if (req.url === "/terminal") {
@@ -98,6 +117,7 @@ export async function startBridge(mentor, { file = BRIDGE_FILE, port = 0 } = {})
   return {
     port: actualPort,
     file,
+    stats,
     token, // for tests only; the extension reads it from the file
     close: () => new Promise((resolve) => {
       // Only remove the file if it's still ours (another Kiritan may have started since).

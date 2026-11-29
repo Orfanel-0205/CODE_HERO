@@ -11,7 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { launchApp, check, RECORD_SPEECH, MENTOR } from "./cdp.mjs";
+import { launchApp, check, RECORD_SPEECH, MENTOR, installRecorder, voiceDiagnostics } from "./cdp.mjs";
 import { startFakeOllama } from "../helpers/fake-ollama.js";
 
 const out = path.join(MENTOR, "bench", "results");
@@ -64,8 +64,10 @@ const status = () => evaluate(`document.getElementById("status").textContent`);
 let failed = false;
 let originalSpeed = 1;
 
+const startedAt = Date.now();
 try {
   console.log("Voice e2e (Phase 4: voice input, sentence-by-sentence speech, pause/speed/stop; fake AI)");
+  await installRecorder(app);
   await waitFor("ready", `/Ready!/.test(document.getElementById("status").textContent)`, 60000);
   await evaluate(RECORD_SPEECH);
   originalSpeed = await evaluate("ui.speechSpeed");
@@ -174,6 +176,8 @@ try {
   await app.screenshot(path.join(out, "e2e-voice-failure.png")).catch(() => {});
   console.error(`  status: ${await status().catch(() => "?")}`);
 } finally {
+  // Printed on every run (pass or fail), so a failed run can be compared with passing ones.
+  console.log(await voiceDiagnostics(app, { since: startedAt }).catch(() => "  voice diagnostics: unavailable (the window was already closed)"));
   await evaluate(`window.mentor.setSpeechSpeed(${originalSpeed})`).catch(() => {}); // (the test profile's speed)
   await app.quit();
   await fake.close();

@@ -13,7 +13,8 @@ import os from "node:os";
 import path from "node:path";
 
 import { appPaths, writablePathsForTest, UNSAFE_TEST_PROFILE_EXIT } from "../app/paths.js";
-import { testProfileEnv, WRITE_PATH_KEYS } from "./e2e/cdp.mjs";
+import { testProfileEnv, WRITE_PATH_KEYS, REAL_BRIDGE_FILE } from "./e2e/cdp.mjs";
+import { BRIDGE_FILE } from "../bridge.js";
 import { MENTOR_DIR } from "../core.js";
 
 const REAL_SETTINGS = path.join(MENTOR_DIR, "cache", "settings.json");
@@ -78,6 +79,28 @@ test("the launcher refuses a test's own path outside the system temp folder, and
   assert.equal(env.MENTOR_WINDOW_FILE, own);
   assert.ok(env.MENTOR_TEST_ROOT.split(";").includes(own), "its own path becomes an allowed root");
   assert.doesNotThrow(() => appPaths({ mentorDir: MENTOR_DIR, env }));
+});
+
+test("bridge isolation: a window-test profile gives the app its OWN bridge file; the real one is refused; with the bridge off, no file is needed", (t) => {
+  const logDir = tempDir(t);
+  const env = testProfileEnv(logDir);
+  assert.equal(REAL_BRIDGE_FILE, BRIDGE_FILE, "(the tests and the app agree on where the real file is)");
+  const paths = appPaths({ mentorDir: MENTOR_DIR, env });
+  assert.ok(insideDir(logDir, paths.bridgeFile), "the test's own bridge file, inside its temp folder");
+  assert.notEqual(paths.bridgeFile.toLowerCase(), REAL_BRIDGE_FILE.toLowerCase());
+  const { MENTOR_BRIDGE_FILE, ...noBridgeFile } = env;
+  assert.ok(MENTOR_BRIDGE_FILE);
+  assert.throws(() => appPaths({ mentorDir: MENTOR_DIR, env: noBridgeFile }), /VS Code bridge file \(MENTOR_BRIDGE_FILE\): not set/, "bridge on without a test file: refuses to start");
+  assert.throws(() => appPaths({ mentorDir: MENTOR_DIR, env: { ...env, MENTOR_BRIDGE_FILE: REAL_BRIDGE_FILE } }), /outside the test folder/, "the real file: refuses to start");
+  assert.equal(appPaths({ mentorDir: MENTOR_DIR, env: { ...noBridgeFile, MENTOR_NO_BRIDGE: "1" } }).bridgeFile, null, "bridge off: no bridge file at all");
+  assert.equal(appPaths({ mentorDir: MENTOR_DIR, env: {} }).bridgeFile, REAL_BRIDGE_FILE, "(the learner's real Kiritan: the normal file)");
+});
+
+test("main.js starts the bridge only with the bridge file from app/paths.js, and turns /stats on only for a test profile", () => {
+  const source = fs.readFileSync(path.join(MENTOR_DIR, "app", "main.js"), "utf8");
+  assert.match(source, /if \(config\.vscode\.enabled && PATHS\.bridgeFile\)/);
+  assert.match(source, /startBridge\(mentor, \{ file: PATHS\.bridgeFile, statsEndpoint: Boolean\(process\.env\.MENTOR_TEST_ROOT\) \}\)/);
+  assert.doesNotMatch(source, /startBridge\(mentor\)/, "never the default (real) file without going through app/paths.js");
 });
 
 test("main.js takes every write path from app/paths.js, before the single-instance lock and before reading settings", () => {

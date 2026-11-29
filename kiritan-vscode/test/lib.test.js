@@ -90,3 +90,14 @@ test("proposals are only applied inside the workspace, never to secret files", (
   assert.equal(lib.canApplyTo("C:\\Users\\a\\CODE_HERO\\.env", folders), false);
   assert.equal(lib.canApplyTo("C:\\Users\\a\\CODE_HERO\\keys\\server.pem", folders), false);
 });
+
+test("bridge file: normally ~/.code-hero/bridge.json; a dedicated test instance's KIRITAN_BRIDGE_FILE only when it's an absolute path", () => {
+  const home = "C:\\Users\\someone";
+  const normal = "C:\\Users\\someone\\.code-hero\\bridge.json";
+  assert.equal(lib.bridgeFilePath({}, home), normal);
+  assert.equal(lib.bridgeFilePath({ KIRITAN_BRIDGE_FILE: "C:\\Temp\\kiritan-e2e\\bridge.json" }, home), "C:\\Temp\\kiritan-e2e\\bridge.json");
+  assert.equal(lib.bridgeFilePath({ KIRITAN_BRIDGE_FILE: "relative\\bridge.json" }, home), normal, "a relative path is ignored");
+  assert.equal(lib.bridgeFilePath({ KIRITAN_BRIDGE_FILE: "   " }, home), normal, "an empty value is ignored");
+  const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "extension.js"), "utf8");
+  assert.match(source, /const BRIDGE_FILE = lib\.bridgeFilePath\(process\.env, os\.homedir\(\)\);/, "the extension uses it");
+});

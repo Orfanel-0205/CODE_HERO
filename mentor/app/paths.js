@@ -10,6 +10,8 @@
 import os from "node:os";
 import path from "node:path";
 
+import { BRIDGE_FILE } from "../bridge.js";
+
 /** Exit code when a test profile is unsafe, so the test launcher can say why the window never opened. */
 export const UNSAFE_TEST_PROFILE_EXIT = 78;
 
@@ -24,6 +26,9 @@ export function appPaths({ mentorDir, env = process.env }) {
     settingsFile: path.join(cacheDir, "settings.json"),      // speech speed
     enginePidFile: path.join(cacheDir, "voicevox-engine.pid"),
     windowFile: path.resolve(env.MENTOR_WINDOW_FILE || path.join(cacheDir, "window.json")),
+    // Where the VS Code extension finds the bridge (~/.code-hero/bridge.json). Tests use their own file, so the
+    // learner's normal VS Code never finds (and connects to) a test app. null = the bridge is off (MENTOR_NO_BRIDGE).
+    bridgeFile: env.MENTOR_NO_BRIDGE ? null : path.resolve(env.MENTOR_BRIDGE_FILE || BRIDGE_FILE),
   };
   if (env.MENTOR_TEST_ROOT) assertTestProfile(env, paths);
   return paths;
@@ -37,11 +42,12 @@ const inside = (root, target) => {
 /**
  * The files Kiritan writes in a window test, and the folder each one comes from. A missing override counts as
  * outside: it would fall back to the learner's real folder (mentor/logs, %APPDATA%\CODE_HERO\audit-secure, ...).
- * Not covered (documented): Electron's own userData folder (it holds the one-Kiritan-at-a-time lock, kept on purpose
- * since M1 Step 0) and the VS Code bridge file (the real-VS-Code suite needs the real one).
+ * Not covered (documented): Electron's own userData folder, where Electron creates and deletes its `lockfile` (the
+ * one-Kiritan-at-a-time lock, kept on purpose since M1 Step 0).
+ * The bridge file is covered whenever the bridge is on: a test's bridge file must be in its own folder.
  */
 export function writablePathsForTest(env, paths) {
-  return {
+  const writable = {
     "settings, portrait and engine pid (MENTOR_CACHE_DIR)": env.MENTOR_CACHE_DIR ? paths.cacheDir : null,
     "window size (MENTOR_WINDOW_FILE)": env.MENTOR_WINDOW_FILE ? paths.windowFile : null,
     "web storage (MENTOR_SESSION_DATA_DIR)": env.MENTOR_SESSION_DATA_DIR || null,
@@ -49,6 +55,8 @@ export function writablePathsForTest(env, paths) {
     "audit key and anchors (MENTOR_SECURE_DIR)": env.MENTOR_SECURE_DIR || null,
     "sandbox runs (MENTOR_SANDBOX_DIR)": env.MENTOR_SANDBOX_DIR || null,
   };
+  if (!env.MENTOR_NO_BRIDGE) writable["VS Code bridge file (MENTOR_BRIDGE_FILE)"] = env.MENTOR_BRIDGE_FILE ? paths.bridgeFile : null;
+  return writable;
 }
 
 export function assertTestProfile(env, paths) {

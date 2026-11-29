@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { launchApp, check, ROOT, MENTOR } from "./cdp.mjs";
+import { launchApp, check, ROOT, MENTOR, bridgeStats, fileState, REAL_BRIDGE_FILE } from "./cdp.mjs";
 import { startFakeOllama } from "../helpers/fake-ollama.js";
 import { startFakeGroq, FAKE_KEY } from "../helpers/fake-groq.js";
 
@@ -83,9 +83,10 @@ ollama.respond = (body) => {
   if (/MESSAGE: the commit message/.test(prompt)) return "MESSAGE: feat: add express server\nWHY: Imperative and specific.\nSAY: ok";
   return "GOOD: ok.\nFIX: Nothing.\nHINT: Keep going.\nTEST IT: Try it.\nSAY: Looks good.";
 };
-// Two launches: (1) WITH the bridge, to send VS Code-style context for live comments;
-// (2) WITHOUT it, so Accept writes the files directly (with the bridge on, a real VS Code could connect
-// and Kiritan would hand the edit to VS Code instead, which is right in real life but not in a test).
+// Two launches: (1) WITH the bridge, to send VS Code-style context for live comments. It uses the TEST's own bridge
+// file (bridge isolation, 2026-11-29), so your normal VS Code can't find or join it; (2) WITHOUT it, so Accept writes
+// the files directly (with a connected VS Code, Kiritan would hand the edit to VS Code instead).
+const realBridgeBefore = fileState(REAL_BRIDGE_FILE);
 let app = await launchApp({ env: { MENTOR_OLLAMA_URL: ollama.url, MENTOR_GROQ_URL: groq.url, MENTOR_ENV_FILE: envFile }, port: 9250 });
 let evaluate = app.evaluate;
 let waitFor = app.waitFor;
@@ -93,9 +94,9 @@ const text = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)})?.
 const click = (sel) => evaluate(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b) throw new Error("missing ${sel}"); b.click(); return true; })()`);
 let failed = false;
 
-// Talks to the bridge exactly like the VS Code extension does.
+// Talks to the bridge exactly like the VS Code extension does, through the TEST's own bridge file.
 async function sendContext(file, content) {
-  const info = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".code-hero", "bridge.json"), "utf8"));
+  const info = JSON.parse(fs.readFileSync(app.bridgeFile, "utf8"));
   const res = await fetch(`http://127.0.0.1:${info.port}/context`, {
     method: "POST",
     headers: { Authorization: `Bearer ${info.token}`, "Content-Type": "application/json", "User-Agent": "kiritan-vscode/e2e" },
@@ -123,6 +124,12 @@ try {
   check(await evaluate(`[...document.querySelectorAll("#live-feed .live-item.warn")].some((b) => /SQL injection/.test(b.textContent))`), "SQL glued from strings is flagged as an SQL injection risk");
   check(/HTTP method and path/.test(await evaluate(`document.querySelector("#live-feed .live-item").title`)), "each name has a plain-English meaning on hover");
   await app.screenshot(path.join(out, "e2e-build-live.png"));
+  // Bridge isolation: the test's own bridge file, and exactly the test's own messages arrived, counted at the bridge's
+  // first line (before any check), so a rejected request from anyone else would show up too.
+  check(Boolean(app.bridgeFile) && app.bridgeFile.startsWith(app.logDir) && fileState(REAL_BRIDGE_FILE) === realBridgeBefore, "the bridge used the test's own file (your real ~/.code-hero/bridge.json was never created)");
+  const stats = await bridgeStats(app.bridgeFile);
+  check(stats.received === 2 && stats.byRoute["/context"] === 2 && stats.byStatus["200"] === 2 && Object.keys(stats.byStatus).length === 1, `the bridge received exactly the test's 2 /context messages and nothing else (${stats.received} requests: ${JSON.stringify(stats.byRoute)}; answers ${JSON.stringify(stats.byStatus)}), so no other sender, like your normal VS Code, reached it`);
+  check(stats.contexts.length === 2 && stats.contexts.every((c) => c.file === liveFile && c.workspaceFolders.length === 1 && c.workspaceFolders[0] === ROOT), "both contexts are the test's own file and workspace");
   await app.quit();
 
   // ---- 2. Plan a project (second launch, no bridge) ----

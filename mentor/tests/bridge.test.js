@@ -80,6 +80,36 @@ test("security: no token, a wrong token, browsers, a wrong host and huge request
   assert.equal(health.body.app, "kiritan");
 });
 
+test("bridge isolation: every request is counted at the bridge's first line, rejected ones too; /stats exists only for a test profile, needs the token, and holds no file contents", async (t) => {
+  const ctx = await makeMentor(t, fake);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kiritan-bridge-stats-"));
+  const bridge = await startBridge(ctx.mentor, { file: path.join(dir, "bridge.json"), statsEndpoint: true });
+  const plain = await startBridge(ctx.mentor, { file: path.join(dir, "plain.json") }); // like the learner's real Kiritan
+  t.after(async () => {
+    await bridge.close();
+    await plain.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const marker = `CONTENT_MARKER_${Date.now()}`;
+  assert.equal((await call(bridge, { route: "/context", body: {}, token: null })).status, 401);
+  assert.equal((await call(bridge, { route: "/context", body: {}, headers: { Origin: "https://evil.example" } })).status, 403);
+  assert.equal((await call(bridge, { route: "/context", body: {}, headers: { Host: "evil.example" } })).status, 403);
+  assert.equal((await call(bridge, { route: "/context", body: { content: "no file" } })).status, 400);
+  const file = ctx.write("projects/x/app.js", "1;\n");
+  const content = `// ${marker}\n`;
+  assert.equal((await call(bridge, { route: "/context", body: { file, content, workspaceFolders: [path.dirname(file)] } })).status, 200);
+
+  assert.equal((await call(bridge, { method: "GET", route: "/stats", token: null })).status, 401, "/stats needs the token");
+  const res = await call(bridge, { method: "GET", route: "/stats" });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.received, 5, "all 5 /context requests were counted, 4 of them rejected (asking for /stats isn't counted)");
+  assert.deepEqual(res.body.byRoute, { "/context": 5 });
+  assert.deepEqual(res.body.byStatus, { 200: 1, 400: 1, 401: 1, 403: 2 });
+  assert.deepEqual(res.body.contexts, [{ file, workspaceFolders: [path.dirname(file)], bytes: content.length }], "only the accepted one, as metadata");
+  assert.ok(!JSON.stringify(res.body).includes(marker), "no file contents in the stats");
+  assert.notEqual((await call(plain, { method: "GET", route: "/stats" })).status, 200, "without the test option there is no /stats");
+});
+
 // One HTTP request: did it reach a server, and if not, exactly how did it fail?
 function probe(host, port, timeoutMs = 5000) {
   return new Promise((resolve) => {

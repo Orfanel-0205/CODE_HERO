@@ -121,6 +121,16 @@ function instructionAt(text, line, selectionText = "") {
   return "";
 }
 
+/**
+ * Where to find Kiritan's bridge file. Normally ~/.code-hero/bridge.json. A dedicated TEST VS Code instance is started
+ * with KIRITAN_BRIDGE_FILE pointing at the test app's own file, so the learner's normal VS Code (which doesn't have
+ * that variable) never finds or joins a test app. Only an absolute path counts.
+ */
+function bridgeFilePath(env, homedir) {
+  const override = typeof env?.KIRITAN_BRIDGE_FILE === "string" ? env.KIRITAN_BRIDGE_FILE.trim() : "";
+  return override && path.isAbsolute(override) ? override : path.join(homedir, ".code-hero", "bridge.json");
+}
+
 /** Only apply a proposal to files inside the open workspace, and never to secret files. */
 function canApplyTo(fsPath, workspaceFolders) {
   if (!shareableDocument({ scheme: "file", fsPath, length: 0, maxBytes: 1 }).ok) return false;
@@ -139,4 +149,5 @@ module.exports = {
   findEnclosingFunction,
   instructionAt,
   canApplyTo,
+  bridgeFilePath,
 };
