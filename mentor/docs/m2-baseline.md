@@ -83,3 +83,52 @@ Notes:
   - **A hypothesis was measured and rejected:** the empty temp cache makes the app download the portrait from VOICEVOX. Measured on a freshly started engine, that takes 16 ms, and a warm sentence takes about 200 ms, even both at once.
   - An immediate rerun of the three suites passed (14 / 29 / 11), and so did the final full pass.
   - **Cause unknown;** the code was the same throughout (same hash). If it recurs, measure VOICEVOX synthesis time during the run before changing anything.
+
+### Review of the two uncovered locations (2026-11-29, after `a4fd7a2`)
+**Method:** a read-only file watcher (`fs.watch`, recursive) on the real locations during one full window pass (16 launches). It sees temporary writes that a before/after snapshot misses. The bridge.json events were the positive control. Reads are not visible to a watcher.
+
+| | Electron's own folder | The VS Code bridge file |
+|---|---|---|
+| Exact path | `%APPDATA%\code-hero-mentor\lockfile` (the folder comes from the package name; window tests moved `sessionData` out of it in M1 Step 0) | `%USERPROFILE%\.code-hero\bridge.json` (the folder is created if missing) |
+| Written during the pass | **only `lockfile`**: created at start, deleted at exit, 16 times (once per launch). Nothing else in the folder, not even `Local State` | created, written, deleted **4 times**: stop, smoke, build (first launch), vscode |
+| Written / read by | Electron itself (`app.requestSingleInstanceLock()` in `main.js`), in every launch, test or real | Written by `bridge.js` `startBridge()` (from `main.js`, unless `MENTOR_NO_BRIDGE`). Read by `build.e2e` (port and token), `vscode.e2e` (checks it's removed), **and the learner's real VS Code extension** (on every heartbeat, every 20 s) |
+| Access | write-capable (a temporary file) | write-capable (a temporary file with a fresh token) |
+| Measured side effect | none beyond the lock file | **the real VS Code extension connected to a bridge-on TEST app after 2.1 s and sent it the open `.js` file with its content** (local only, kept in the test's temp profile). A test's result can depend on what the learner has open, and the real VS Code receives the test app's events |
+| Can it be redirected? | Technically yes (`app.setPath("userData")`), but then the lock would no longer stop a real Kiritan started during a test run (the launcher only checks before launching) | stop and smoke don't use the bridge: `MENTOR_NO_BRIDGE` would remove it. build: a test-only bridge file (`bridge.js` already takes a `file` option) that the test reads. **vscode: no**, because the real extension reads the fixed real path inside VS Code's own process |
+| Narrower isolation (proposed, not done) | keep it: the lock file IS the protection. Optionally, refuse to start a window test while `lockfile` exists | the three changes above. The vscode suite stays the one intentional exception (it should refuse to run if a bridge.json already exists, and it already checks the file is removed) |
+
+**Third-party folders touched by components the tests start:** at every start, the VOICEVOX engine creates and deletes `user.dict_csv-<uuid>.tmp` and `user.dict_compiled-<uuid>.tmp` in `%LOCALAPPDATA%\voicevox-engine\voicevox-engine\`. Ollama's folder had no events during a smoke run.
+
+### Cleanup fix (found while investigating; uncommitted, on top of `a4fd7a2`)
+- **Problem:** a window test that crashed right after launch left its temp folder behind, 3 of 3 times.
+- **Measured cause** (with an instrumented copy of the launcher):
+  - the early-stop cleanup did run;
+  - killing only the main process left Electron's helpers alive;
+  - even after a process-tree kill, a helper held the folder for a few milliseconds, so the delete failed with EPERM after 20 ms;
+  - `rmSync`'s own `maxRetries` didn't retry that case.
+- **Fix:** `taskkill /PID … /T /F`, then an explicit retry loop with a synchronous 200 ms pause (at most 5 s; it may run inside process `exit`).
+- **Result:** 3 of 3 crash runs left no folder and no process. The full pass (178/178, VS Code 8/8) and the unit suite (374/375 + 1 skipped) ran with it. Not tested: a real console Ctrl+C (it calls the same function).
+
+### Voice timeout investigation (stage-level timing, 2026-11-29)
+Stage timing came from a harness that observes the window (status messages, portrait, answer finished, every speech chunk, every audio element's `playing` / `ended`) and, from outside, the engine's `/version`, NVIDIA GPU memory and load, and the engine's RAM. No timeouts were changed.
+
+| Stage | Normal mode, 3 runs | CPU-only engine (diagnostic) | Failed run (12:02–12:09; no stage timing exists) |
+|---|---|---|---|
+| Engine answering, after launch | 8.4 / 3.7 / 4.1 s | started beforehand | not recorded |
+| Portrait / cache | arrives together with "voice is ready" (the download itself: 16 ms) | instant | not recorded |
+| First chunk after "voice ready" | 4.2 / 3.6 / 3.3 s | 4.6 s after the answer | stop: no audio within 40 s after the answer |
+| Later chunks | every 0.18–0.51 s | every 1.3–2.0 s | voice: speech still playing after 60 s (screenshot at 12:08:10) |
+| Answer → all audio played (about 15 s of audio) | 28.2 / 22.5 / 22.1 s | 21.4 s | voice suite took 175 s instead of 32–46 s |
+| Quit / engine gone | 0.6–1.1 s | 0.6 s | quit cleanly |
+
+- **Margins:** under normal conditions, the tests' limits (40 s, 60 s) leave at least 3× headroom. Even a CPU-only engine stays inside them.
+- **Rejected by measurement:**
+  - the portrait download from an empty test cache (16 ms);
+  - CPU-only synthesis (fast enough, and its RAM fingerprint, 273 / 373 MB, doesn't match the failed run's 443 / 576 MB);
+  - the AI model still occupying GPU memory (Ollama keeps it 5 minutes; the failed run started about 15 minutes after the last use);
+  - GPU driver resets or errors (none in the System or Application event logs between 11:55 and 12:15);
+  - a code difference (the same hash in the failing and passing runs).
+- **The one correlation found:** the failed run is the only run that happened entirely below about 20% battery. The battery report shows it on battery, about 17% → 13%; the charger was connected at 12:11:35 with 11% left. Windows' default Energy Saver threshold is 20%, but this laptop's setting couldn't be read. Every passing run was on battery at about 26–87%.
+- **Unverified mechanism:** VOICEVOX picks "GPU 0" for DirectML and lists the NVIDIA card, the Intel UHD (128 MiB) and a software renderer. The app discards the engine's output, so the device used in the failed run is unknown. The failed run's GPU averages are diluted (the suite ran twice as long), so they don't prove anything about the device.
+- **Classification:** **unresolved intermittent failure, correlated with a low-battery period.** The tests' timing assumptions hold with wide margins under normal conditions, and there is no evidence of an application error (no errors were logged, and speech was still progressing). Not labeled a flaky test.
+- **To diagnose a recurrence:** note the power source and charge level, keep the engine's device lines, and run the stage harness.

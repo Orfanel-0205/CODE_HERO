@@ -70,9 +70,24 @@ export async function launchApp({ env = {}, args = [], port = 9240 } = {}) {
   // If the test stops early (it fails, throws, ends, or you press Ctrl+C), the app is closed and the test's temp
   // folder deleted. A hard kill of this process (Task Manager, a timeout's TerminateProcess) runs no handler; then
   // only the temp folder is left, since nothing is written outside it.
+  // The WHOLE process tree is killed (Electron's helper processes and a voice engine the app started), synchronously,
+  // then the folder is deleted with an explicit retry loop. Measured 2026-11-29: right after the tree kill a helper still
+  // held the folder for a few milliseconds, the delete failed with EPERM after 20 ms, and rmSync's own maxRetries
+  // didn't retry it, so the folder stayed (3 of 3 tries). This handler may also run inside process 'exit', where nothing
+  // asynchronous can run, hence the synchronous pause (at most 5 s).
   const cleanup = () => {
-    if (!exited) { try { app.kill(); } catch { /* already gone */ } }
-    try { fs.rmSync(logDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch { /* still in use */ }
+    if (!exited && app.pid) {
+      try { execFileSync("taskkill", ["/PID", String(app.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }); } catch { /* already gone */ }
+    }
+    const pause = new Int32Array(new SharedArrayBuffer(4));
+    for (let attempt = 0; attempt < 25; attempt++) {
+      try {
+        fs.rmSync(logDir, { recursive: true, force: true });
+        return;
+      } catch {
+        Atomics.wait(pause, 0, 0, 200); // still in use: wait 200 ms and try again
+      }
+    }
   };
   const onSignal = (signal) => {
     cleanup();

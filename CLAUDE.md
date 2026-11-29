@@ -222,7 +222,12 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
       - Window tests write nothing in the real `mentor/cache` any more. `MENTOR_CACHE_DIR` moves settings.json, the portrait cache and the VOICEVOX pid file.
       - `cdp.mjs` `testProfileEnv` sets `MENTOR_TEST_ROOT`. Then `app/paths.js` makes the app refuse to start (exit 78) if any write path, or a missing override, would land outside the test folders. A test's own paths must be inside the system temp folder.
       - The voice suite checks that the real settings.json keeps the same bytes and the same time.
-      - Not covered on purpose: Electron's `userData` (the lock) and `~/.code-hero/bridge.json` (needed by the real-VS-Code suite).
+      - Not covered (measured with a live file watcher during a full pass, 2026-11-29):
+        - Electron's `%APPDATA%\code-hero-mentor\lockfile` is created and deleted once per launch; nothing else in that folder is written.
+        - `~/.code-hero/bridge.json` is created and deleted by stop, smoke, build (first launch) and vscode. The learner's REAL VS Code extension connects to those test apps within about 2 s and sends the open file.
+        - Proposed, not done: `MENTOR_NO_BRIDGE` for stop and smoke, and a test-only bridge file for build. vscode remains the intentional exception.
+      - The launcher's early-stop cleanup kills the whole process tree (`taskkill /T /F`) and retries the delete for up to 5 s. Without that, a crashed test left its temp folder 3 of 3 times.
+      - The voice timeout (2026-11-29 12:02–12:09) is an UNRESOLVED intermittent failure, correlated only with a run below ~20% battery. It's not labeled flaky. Stage timing is in m2-baseline.md.
 - After changing any UI, look at a screenshot from the e2e test. A test once passed while the evidence bar was invisible.
 - **Test safety (the learner's rule, 2026-11-29):**
   - Passing assertions don't establish side-effect isolation.
