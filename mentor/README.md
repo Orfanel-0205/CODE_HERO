@@ -312,6 +312,8 @@ Kiritan keeps a signed record of what she does in `mentor/logs/audit/`: AI reque
 | `npm run bench` | Scores every installed model on 13 real Kiritan tasks. Results go to `bench/results/`. Nothing is downloaded. |
 | `npm run bench -- --runs 3 groq:openai/gpt-oss-120b groq:openai/gpt-oss-20b gemma3:4b` | The same, including Groq models (needs your key; about 39 requests per Groq model from today's free limit) |
 
+**Test safety rule:** a passing assertion doesn't prove a test had no side effects. Every test that uses the app's helpers or launches the app runs with isolated user-data paths (a temporary profile for settings, logs, the audit key, the sandbox and window state) and explicit side-effect boundaries, and checks that the real files are untouched. Detecting `node --test` is a convenience, never the safety boundary. Window tests get their profile from `tests/e2e/cdp.mjs` (`testProfileEnv`), and the app refuses to start if a test profile would write outside its temp folders (`app/paths.js`, `MENTOR_TEST_ROOT`). Not covered on purpose: Electron's own `userData` folder (the one-Kiritan-at-a-time lock) and `~/.code-hero/bridge.json`, which the real-VS-Code suite needs.
+
 ## Screen watch (📺)
 
 When it's on, every 60 seconds and **only while VS Code or a terminal is in front**:

@@ -40,6 +40,18 @@ const micFile = path.join(tmp, "mic.wav");
 speakToWav("Teach me loops.", micFile);
 const nextStepWav = speakToWav("Next step.", path.join(tmp, "next.wav"), { after: 600 });
 
+// M2 isolation fix: this suite changes the speech speed, which is saved in settings.json. It must land in the test's
+// own profile (app/paths.js, MENTOR_CACHE_DIR), never in your real mentor/cache/settings.json: same bytes, same time.
+const REAL_SETTINGS = path.join(MENTOR, "cache", "settings.json");
+const realSettingsState = () => {
+  try {
+    return `${fs.statSync(REAL_SETTINGS).mtimeMs}|${fs.readFileSync(REAL_SETTINGS, "utf8")}`;
+  } catch {
+    return "absent";
+  }
+};
+const realSettingsBefore = realSettingsState();
+
 const fake = await startFakeOllama();
 const app = await launchApp({
   env: { MENTOR_OLLAMA_URL: fake.url, MENTOR_NO_BRIDGE: "1" },
@@ -126,6 +138,9 @@ try {
   check((await evaluate(`document.getElementById("btn-speed").textContent`)) === `${speed.toFixed(1)}×`, "the button shows the new speed");
   const rate = await evaluate(`ui.audio ? ui.audio.playbackRate * (ui.audio.chunkSpeed || 1) : null`);
   check(rate === null || Math.abs(rate - speed) < 0.01, "the sentence playing now changed speed too");
+  const testSettings = path.join(app.logDir, "cache", "settings.json");
+  check(fs.existsSync(testSettings) && Math.abs(JSON.parse(fs.readFileSync(testSettings, "utf8")).speechSpeed - speed) < 0.01, "the new speed was saved in the TEST profile's settings.json");
+  check(realSettingsState() === realSettingsBefore, "your real mentor/cache/settings.json is untouched (same bytes, same time)");
 
   await waitFor("all sentences", `ui.speech.expected !== null && !ui.speaking`, 60000);
   const turn = await evaluate(`window.__chunks.at(-1).turn`);
@@ -159,10 +174,17 @@ try {
   await app.screenshot(path.join(out, "e2e-voice-failure.png")).catch(() => {});
   console.error(`  status: ${await status().catch(() => "?")}`);
 } finally {
-  await evaluate(`window.mentor.setSpeechSpeed(${originalSpeed})`).catch(() => {}); // put your speed back
+  await evaluate(`window.mentor.setSpeechSpeed(${originalSpeed})`).catch(() => {}); // (the test profile's speed)
   await app.quit();
   await fake.close();
   fs.rmSync(tmp, { recursive: true, force: true });
+}
+// Checked again after the app has quit (and even when the test failed): your real settings never changed.
+if (realSettingsState() === realSettingsBefore) {
+  console.log("  ✔ after quitting: your real mentor/cache/settings.json is still untouched");
+} else {
+  failed = true;
+  console.error("  ✖ FAILED: your real mentor/cache/settings.json changed during this test");
 }
 
 console.log(failed ? "\nVoice e2e FAILED" : "\nVoice e2e passed");

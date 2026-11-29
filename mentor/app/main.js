@@ -20,14 +20,24 @@ import * as windowsVoice from "../voice.js";
 import { SpeechPipeline } from "../speech.js";
 import * as voiceInput from "../voice-input.js";
 import { parseVoiceCommand, commandPhrases } from "../voice-commands.js";
+import { appPaths, UNSAFE_TEST_PROFILE_EXIT } from "./paths.js";
 
 const APP_DIR = import.meta.dirname;
-const CACHE_DIR = path.join(MENTOR_DIR, "cache");
-// Window tests pass their own window file and web-storage folder (tests/e2e/cdp.mjs), so your personal window
+// Window tests pass their own cache folder, window file and web-storage folder (tests/e2e/cdp.mjs), so your personal
 // settings never change a test result and tests never overwrite them. Without these variables nothing changes.
-const WINDOW_FILE = process.env.MENTOR_WINDOW_FILE || path.join(CACHE_DIR, "window.json");
-const ENGINE_PID_FILE = path.join(CACHE_DIR, "voicevox-engine.pid");
-const SETTINGS_FILE = path.join(CACHE_DIR, "settings.json"); // small preferences, like speech speed
+// M2 test-isolation fix: with MENTOR_TEST_ROOT set (tests only), Kiritan refuses to start if any file she writes would
+// land outside the test's folders. Checked here, before the lock below and before anything is read or written.
+let PATHS;
+try {
+  PATHS = appPaths({ mentorDir: MENTOR_DIR });
+} catch (err) {
+  console.error(`Kiritan refused to start: ${err.message}`);
+  process.exit(UNSAFE_TEST_PROFILE_EXIT);
+}
+const CACHE_DIR = PATHS.cacheDir;
+const WINDOW_FILE = PATHS.windowFile;
+const ENGINE_PID_FILE = PATHS.enginePidFile;
+const SETTINGS_FILE = PATHS.settingsFile; // small preferences, like speech speed
 
 function loadSettings() {
   try { return JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8")); } catch { return {}; }

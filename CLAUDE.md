@@ -218,8 +218,17 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
     - `tests/m2-characterization.test.js`: 14 CHARACTERIZATION tests (today's behavior that M2 changes on purpose, each naming its finding and step) and 2 KEEP tests (must not change).
     - When a step changes pinned behavior, update that test in the same step and list it in m2-baseline.md.
     - **Lesson (2026-11-29): never import the test helpers (`makeMentor` etc.) into a plain `node` script.** Outside `node --test`, they behave like the real app: the real `mentor/.env`, the real `%APPDATA%\CODE_HERO\audit-secure` (two orphan anchor files were created that way) and the real sandbox folder. Run measurements as a `node --test` file with `--import ./tests/helpers/network-guard.mjs`, and check the audit folder before and after.
-    - The voice window suite writes and then restores the learner's real `mentor/cache/settings.json` (no test-only path yet; the fingerprint doesn't cover it).
+    - **Test-isolation fix (2026-11-29, separate from Step 0):**
+      - Window tests write nothing in the real `mentor/cache` any more. `MENTOR_CACHE_DIR` moves settings.json, the portrait cache and the VOICEVOX pid file.
+      - `cdp.mjs` `testProfileEnv` sets `MENTOR_TEST_ROOT`. Then `app/paths.js` makes the app refuse to start (exit 78) if any write path, or a missing override, would land outside the test folders. A test's own paths must be inside the system temp folder.
+      - The voice suite checks that the real settings.json keeps the same bytes and the same time.
+      - Not covered on purpose: Electron's `userData` (the lock) and `~/.code-hero/bridge.json` (needed by the real-VS-Code suite).
 - After changing any UI, look at a screenshot from the e2e test. A test once passed while the evidence bar was invisible.
+- **Test safety (the learner's rule, 2026-11-29):**
+  - Passing assertions don't establish side-effect isolation.
+  - Tests that use application helpers must run with isolated user-data paths and explicit side-effect boundaries.
+  - Never rely on `node --test` detection as the security boundary.
+  - Snapshot the real locations before and after a run (`mentor/cache`, `mentor/logs`, `%APPDATA%\CODE_HERO\audit-secure`, the sandbox root), and report any change.
 - **Roadmap for evolving Kiritan: `mentor/docs/PLAN.md`** (audit, principles, phases 1–8, open decisions). Follow its phase order and update its status as phases finish. Core principle: code verifies, AI explains.
 - It's also their long-term portfolio project. In later phases they extend it themselves (React dashboard, database, tests, mobile).
 

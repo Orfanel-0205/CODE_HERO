@@ -49,3 +49,37 @@ None yet. When an M2 step changes behavior a CHARACTERIZATION test pins, that te
    - **The measurement was redone under `node --test`;** the audit folder and `settings.json` were checked before and after (unchanged).
 2. **The voice window suite writes the learner's real `mentor/cache/settings.json`** (old behavior since Phase 4): it changes the speech speed and then restores the speed it read at the start ([voice.e2e.mjs:162](../tests/e2e/voice.e2e.mjs#L162)). The content after this run is unchanged (`{"speechSpeed":1}`), but the file is written, and an interrupted run would leave the speed changed. Unlike `window.json` and localStorage (isolated in M1 Step 0), it has no test-only path, and the fingerprint check doesn't cover it. Proposed (not done): a `MENTOR_SETTINGS_FILE` for window tests and `settings.json` in the fingerprint, as a small separate fix with the learner's approval.
 3. **Correction to the Phase 0 audit:** the leftover `hello.js` does not contain the `print` bug. It is the test fixture plus one fix accepted in the real app on 2026-11-28 07:53 (see m2-plan.md).
+
+## Test-isolation fix (2026-11-29, before Step 1; a separate change, approved as such by the learner)
+
+**Fixes Step 0 finding 2.** Window tests no longer touch the real `mentor/cache` (settings.json, portrait cache, VOICEVOX engine pid file).
+
+- **What changed:**
+  - `app/paths.js` (new, pure) resolves every file the window app writes. `MENTOR_CACHE_DIR` moves the cache.
+  - `MENTOR_TEST_ROOT` makes the app refuse to start (exit 78), before anything is read or written, if any write path, or a missing override, would land outside the test folders.
+  - `main.js` takes its paths from it, before the single-instance lock.
+  - `tests/e2e/cdp.mjs` `testProfileEnv` builds the profile for every window launch. A test's own paths must be inside the system temp folder.
+  - The launcher reports exit code 78 as "refused to start", and deletes its temp folder when a test stops early (failure, error, normal end, Ctrl+C). A hard kill runs no handler; then only the temp folder is left.
+  - The voice suite checks that the new speed lands in the TEST profile's settings.json, and that the real file keeps the same bytes and time, during the run and again after the app quits.
+- **Not covered on purpose:** Electron's own `userData` folder (the one-Kiritan-at-a-time lock, kept since M1 Step 0) and `~/.code-hero/bridge.json` (the real-VS-Code suite needs the real one).
+
+| Layer | Result |
+|---|---|
+| Unit total | **375 tests: 374 pass, 0 fail, 1 skipped** = 369 + 6 in `app-paths.test.js` |
+| Window: stop / teach / smoke / voice / cloud / code / build / audit / sandbox / layout | **14 / 19 / 11 / 29 (+1 timing line) / 17 / 28 / 22 / 13 / 10 / 15 ✔**, all exit 0 (voice 26 → 29: the two settings checks and the after-quit check) |
+| **Window total** | **10 suites, 178 checks, all pass** in one pass |
+| Real VS Code | **8 ✔**, exit 0 |
+| Real database | **8 tests: 8 pass**; the password never appeared in the raw output |
+| Audit chain (the learner's real log) | **18 records**, every one signed and chained; the anchor matches record #18 |
+
+Notes:
+- **Real data unchanged, measured.** A read-only snapshot (names, sizes, modification times, content hashes) of `mentor/cache`, `mentor/logs`, `%APPDATA%\CODE_HERO\audit-secure`, the sandbox root, `~/.code-hero` and Electron's `userData` (top level) was identical before the first window run and after the last one (three full window passes, a rerun of three suites, and the refusal check). The code hash (`8b598b14…`) was the same before and after the final pass; the window fingerprint was unchanged.
+- **Red checks** (each restored; no `MUTATION` lines left):
+  - No cache redirect in the launcher → 3 unit tests red, **and the real window app refused to start in 984 ms (exit 78)**, with the real `mentor/cache` unchanged (names, sizes, times, contents).
+  - Guard removed from `app/paths.js` → the 2 REGRESSION tests red.
+  - A hard-coded settings path in `main.js` → the source test red.
+- **One failed pass, not reproduced:**
+  - The first full window pass after the change had 3 failures: stop ("voice playing"), smoke ("review summary spoken") and voice ("all sentences"). All were spoken-audio timeouts, with those suites running 2–4 times longer than usual. Every non-voice check passed, including the three settings checks.
+  - **A hypothesis was measured and rejected:** the empty temp cache makes the app download the portrait from VOICEVOX. Measured on a freshly started engine, that takes 16 ms, and a warm sentence takes about 200 ms, even both at once.
+  - An immediate rerun of the three suites passed (14 / 29 / 11), and so did the final full pass.
+  - **Cause unknown;** the code was the same throughout (same hash). If it recurs, measure VOICEVOX synthesis time during the run before changing anything.

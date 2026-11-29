@@ -7,32 +7,88 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { insideTempFolder, UNSAFE_TEST_PROFILE_EXIT } from "../../app/paths.js";
+
 export const MENTOR = path.resolve(import.meta.dirname, "..", "..");
 export const ROOT = path.resolve(MENTOR, "..");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// The variables that decide where the window app WRITES (app/paths.js checks the same list).
+export const WRITE_PATH_KEYS = ["MENTOR_CACHE_DIR", "MENTOR_WINDOW_FILE", "MENTOR_SESSION_DATA_DIR", "MENTOR_LOG_DIR", "MENTOR_SECURE_DIR", "MENTOR_SANDBOX_DIR"];
+
+/**
+ * The test profile for one window launch: every file the app writes goes under `logDir` (a fresh temp folder).
+ *   MENTOR_ENV_FILE="" means "no Groq key": window tests never use your real key or quota unless a test asks.
+ *   MENTOR_SECURE_DIR: their own audit key and anchor, never your real ones (M0 Step 3).
+ *   MENTOR_SANDBOX_DIR: their own sandbox folder too (M0 Step 5).
+ *   MENTOR_WINDOW_FILE + MENTOR_SESSION_DATA_DIR: their own window size and web storage (localStorage), so your
+ *     personal window settings never change a result and are never overwritten (M1 Step 0, finding 5).
+ *   MENTOR_CACHE_DIR: their own settings.json (speech speed), portrait cache and engine pid file (M2 isolation fix;
+ *     before it, the voice suite wrote your real mentor/cache/settings.json).
+ *   MENTOR_TEST_ROOT: the app refuses to start if any file it writes would land outside these folders.
+ * A test may pass its own paths (its own temp folders); each must be inside the system temp folder, or this throws
+ * before anything is launched.
+ */
+export function testProfileEnv(logDir, callerEnv = {}) {
+  const roots = [logDir];
+  for (const key of WRITE_PATH_KEYS) {
+    if (callerEnv[key] === undefined) continue;
+    if (!callerEnv[key] || !insideTempFolder(callerEnv[key])) {
+      throw new Error(`Unsafe window test: ${key} must be inside the system temp folder (${os.tmpdir()}), not "${callerEnv[key]}".`);
+    }
+    roots.push(callerEnv[key]);
+  }
+  return {
+    MENTOR_LOG_DIR: logDir, MENTOR_ENV_FILE: "", MENTOR_SECURE_DIR: path.join(logDir, "secure"), MENTOR_SANDBOX_DIR: path.join(logDir, "sandbox"),
+    MENTOR_WINDOW_FILE: path.join(logDir, "window.json"), MENTOR_SESSION_DATA_DIR: path.join(logDir, "session"),
+    MENTOR_CACHE_DIR: path.join(logDir, "cache"),
+    ...callerEnv,
+    MENTOR_TEST_ROOT: roots.join(";"),
+  };
+}
 
 export async function launchApp({ env = {}, args = [], port = 9240 } = {}) {
   const running = execFileSync("tasklist", ["/FI", "IMAGENAME eq electron.exe", "/NH"], { windowsHide: true }).toString();
   if (/electron\.exe/i.test(running)) throw new Error("Kiritan is already open. Close it first (only one can run at a time).");
 
   const logDir = fs.mkdtempSync(path.join(os.tmpdir(), "kiritan-e2e-logs-"));
-  // MENTOR_ENV_FILE="" means "no Groq key": window tests never use your real key or quota unless a test asks.
-  // MENTOR_SECURE_DIR: window tests get their own audit key and anchor, never your real ones (M0 Step 3).
-  // MENTOR_SANDBOX_DIR: window tests get their own sandbox folder too (M0 Step 5).
-  // MENTOR_WINDOW_FILE + MENTOR_SESSION_DATA_DIR: their own window size and web storage (localStorage), so your
-  // personal window settings never change a result and are never overwritten (M1 Step 0, finding 5).
-  const childEnv = {
-    ...process.env, MENTOR_LOG_DIR: logDir, MENTOR_ENV_FILE: "", MENTOR_SECURE_DIR: path.join(logDir, "secure"), MENTOR_SANDBOX_DIR: path.join(logDir, "sandbox"),
-    MENTOR_WINDOW_FILE: path.join(logDir, "window.json"), MENTOR_SESSION_DATA_DIR: path.join(logDir, "session"), ...env,
-  };
+  let profile;
+  try {
+    profile = testProfileEnv(logDir, env);
+  } catch (err) {
+    fs.rmSync(logDir, { recursive: true, force: true });
+    throw err;
+  }
+  const childEnv = { ...process.env, ...profile };
   delete childEnv.ELECTRON_RUN_AS_NODE; // VS Code sets this, and it stops Electron from opening a window
   const app = spawn(path.join(MENTOR, "node_modules", "electron", "dist", "electron.exe"),
     [MENTOR, `--remote-debugging-port=${port}`, ...args], { env: childEnv, stdio: "ignore" });
   let exited = false;
-  app.on("exit", () => { exited = true; });
+  let exitCode = null;
+  app.on("exit", (code) => { exited = true; exitCode = code; });
+
+  // If the test stops early (it fails, throws, ends, or you press Ctrl+C), the app is closed and the test's temp
+  // folder deleted. A hard kill of this process (Task Manager, a timeout's TerminateProcess) runs no handler; then
+  // only the temp folder is left, since nothing is written outside it.
+  const cleanup = () => {
+    if (!exited) { try { app.kill(); } catch { /* already gone */ } }
+    try { fs.rmSync(logDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch { /* still in use */ }
+  };
+  const onSignal = (signal) => {
+    cleanup();
+    process.exit(signal === "SIGINT" ? 130 : 143);
+  };
+  process.once("exit", cleanup);
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+  const removeCleanup = () => {
+    process.off("exit", cleanup);
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+  };
 
   let target;
-  for (let i = 0; i < 80 && !target; i++) {
+  for (let i = 0; i < 80 && !target && !exited; i++) {
     try {
       const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
       target = list.find((t) => t.type === "page" && t.url.includes("index.html"));
@@ -40,8 +96,10 @@ export async function launchApp({ env = {}, args = [], port = 9240 } = {}) {
     if (!target) await sleep(250);
   }
   if (!target) {
-    app.kill();
-    throw new Error("The Kiritan window didn't open.");
+    cleanup();
+    removeCleanup();
+    if (exitCode === UNSAFE_TEST_PROFILE_EXIT) throw new Error(`Kiritan refused to start: a file it writes would be outside the test folder (exit code ${exitCode}; see app/paths.js).`);
+    throw new Error(exited ? `The Kiritan window didn't open (the app exited with code ${exitCode}).` : "The Kiritan window didn't open.");
   }
 
   const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -106,6 +164,7 @@ export async function launchApp({ env = {}, args = [], port = 9240 } = {}) {
     } catch (err) {
       console.log(`  (note: couldn't delete the test's temp folder ${logDir}: ${err.code ?? err.message})`);
     }
+    removeCleanup(); // closed and cleaned normally: the early-stop cleanup isn't needed any more
     return exited;
   };
   return { app, evaluate, waitFor, screenshot, quit, pageErrors, logDir, isExited: () => exited };
