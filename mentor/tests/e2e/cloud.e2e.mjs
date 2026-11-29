@@ -66,6 +66,11 @@ try {
   await evaluate(`document.querySelector('.tabs button[data-tab="today"]').click()`);
   await waitFor("usage line", `/1 request/.test(document.getElementById("cloud-usage").textContent)`, 5000);
   check(/999 of 1,000 requests left/.test(await text("#cloud-usage")), `Today shows Groq usage: "${await text("#cloud-usage")}"`);
+  // M1 Step 5: one line per provider, from local counts. The fake Ollama reports its answer length (10 tokens) but
+  // not the prompt length, so the prompt part is shown as an ESTIMATE, apart from the reported number.
+  const local = await text("#local-usage");
+  check(/^💻 Ollama \(gemma3:4b\) today: 1 request · 10 tokens reported by Ollama · ≈\d+ tokens estimated \(not reported\)$/.test(local), `Today shows the laptop's usage, reported and estimated apart: "${local}"`);
+  check(/160 tokens reported by Groq/.test(await text("#cloud-usage")) && !/≈/.test(await text("#cloud-usage")), "Groq reported its numbers, so nothing on its line is an estimate");
   await app.screenshot(path.join(out, "e2e-cloud-today.png"));
   await evaluate(`document.querySelector('.tabs button[data-tab="review"]').click()`);
 

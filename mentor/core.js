@@ -20,6 +20,7 @@ import { classifyRequest, GENERAL_KIND } from "./providers/policy.js";
 import { describeProviderError } from "./providers/errors.js";
 import { withRetries } from "./providers/reliability.js";
 import { newHealthState, recordFailure, recordSuccess, recordLimits, limitProblem, healthCheckPassed, isProbe, HealthMonitor } from "./providers/health.js";
+import { emptyStore, recordUsage, pruneDays, sanitizeStore, providerDay, estimateTokens } from "./providers/usage.js";
 import { createSqlChecker, readDatabaseUrl, usesExamplePassword } from "./db.js";
 import * as prompts from "./prompts.js";
 import * as screen from "./screen.js";
@@ -311,7 +312,10 @@ export class Mentor extends EventEmitter {
     });
     this.sandboxStatus = { state: "checking", message: "The sandbox self-test is running." };
     this.localAvailable = true;  // false when Ollama isn't running (Groq can still answer)
-    this.usageFile = path.join(logDir, "cloud-usage.json");
+    // M1 Step 5: local usage per provider and day (numbers and fixed labels only). The old Groq-only file is read once
+    // to carry today's numbers over, and never written again.
+    this.usageFile = path.join(logDir, "provider-usage.json");
+    this.legacyUsageFile = path.join(logDir, "cloud-usage.json");
     this.root = root;
     this.logDir = logDir;
     this.activityFile = path.join(logDir, "activity.jsonl");
@@ -473,7 +477,8 @@ export class Mentor extends EventEmitter {
     }
     if (outcome === "circuit-open") this.startCloudHealthChecks();
     if (outcome === "disabled") this.cloudMonitor?.stop(); // check 3: a waiting health check can't revive it
-    this.recordCloudUsage({ fallback: true });
+    // Usage (M1 Step 5): a request a known limit stopped before sending isn't a provider error.
+    this.recordProviderUsage(this.cloud?.provider ?? "groq", err.notSent ? { notSent: true } : { error: err.reason });
     this.emitState();
   }
 
@@ -494,10 +499,10 @@ export class Mentor extends EventEmitter {
       check: async () => {
         try {
           const models = await this.cloud.listModels({ signal: AbortSignal.timeout(8000) });
-          this.recordCloudUsage({ healthCheck: true });
+          this.recordProviderUsage(this.cloud.provider ?? "groq", { healthCheck: true });
           return models.includes(this.config.cloud.model);
         } catch (err) {
-          this.recordCloudUsage({ healthCheck: true });
+          this.recordProviderUsage(this.cloud.provider ?? "groq", { healthCheck: true });
           if (err?.reason === "auth" || err?.reason === "payment-required") {
             recordFailure(this.cloudState, err, { label: this.cloud.label ?? "Groq", options: this.healthOptions() });
             this.cloudMonitor?.stop();
@@ -524,6 +529,7 @@ export class Mentor extends EventEmitter {
       options: this.healthOptions(),
       schedule: this.healthSchedule,
       check: async () => {
+        this.recordProviderUsage(this.ollama.provider, { healthCheck: true });
         this.state.installedModels = await this.ollama.listModels();
         return this.hasModel(this.config.everydayModel);
       },
@@ -536,47 +542,62 @@ export class Mentor extends EventEmitter {
     this.ollamaMonitor.start();
   }
 
-  // Today's Groq usage, so you can see how much of the free plan is left (Today tab).
-  readCloudUsage() {
-    const today = localDay();
+  // ---------- Local usage per provider (M1 Step 5, providers/usage.js) ----------
+  // logs/provider-usage.json: LOCAL ONLY, numbers and fixed labels only (no prompt, code, answer, error text or secret).
+
+  readUsage() {
     try {
-      const saved = JSON.parse(fs.readFileSync(this.usageFile, "utf8"));
-      if (saved.day === today) return saved;
-    } catch { /* first use today */ }
-    return { day: today, requests: 0, promptTokens: 0, completionTokens: 0, fallbacks: 0, retries: 0, healthChecks: 0, limits: null };
+      return sanitizeStore(JSON.parse(fs.readFileSync(this.usageFile, "utf8")));
+    } catch { /* not created yet */ }
+    const store = emptyStore();
+    // Carry today's Groq numbers over from the old file once, so the Today tab doesn't restart from 0 on upgrade day.
+    try {
+      const old = JSON.parse(fs.readFileSync(this.legacyUsageFile, "utf8"));
+      if (old.day === localDay() && this.cloud) {
+        const id = this.cloud.provider ?? "groq";
+        recordUsage(store, { day: old.day, provider: id, limits: old.limits ?? null }); // creates today's Groq record
+        const g = store.days[old.day][id];
+        Object.assign(g, { requests: old.requests ?? 0, fallbacks: old.fallbacks ?? 0, retries: old.retries ?? 0, healthChecks: old.healthChecks ?? 0 });
+        g.tokens.reportedPrompt = old.promptTokens ?? 0; // the old file only stored Groq's own (reported) numbers
+        g.tokens.reportedCompletion = old.completionTokens ?? 0;
+      }
+    } catch { /* no old file */ }
+    return sanitizeStore(store);
   }
 
-  // Local only (logs/cloud-usage.json): every attempt counts as a request (a retry uses quota too); M1 Step 4 adds
-  // retries and health checks. Nothing is ever sent anywhere.
-  recordCloudUsage({ usage = null, limits = null, request = false, fallback = false, retry = false, healthCheck = false } = {}) {
-    const u = this.readCloudUsage();
-    if (request) u.requests++;
-    if (fallback) u.fallbacks++;
-    if (retry) u.retries = (u.retries ?? 0) + 1;
-    if (healthCheck) u.healthChecks = (u.healthChecks ?? 0) + 1;
-    if (usage) {
-      u.promptTokens += usage.promptTokens;
-      u.completionTokens += usage.completionTokens;
-    }
-    if (limits?.requestsPerDay != null) u.limits = limits;
+  /** Records one usage event for one provider, saves it (local only) and updates the Today tab. */
+  recordProviderUsage(provider, event) {
+    const store = this.readUsage();
     try {
+      recordUsage(store, { day: localDay(), provider, ...event });
+      pruneDays(store);
       fs.mkdirSync(this.logDir, { recursive: true });
-      fs.writeFileSync(this.usageFile, JSON.stringify(u));
-    } catch { /* never crash because of logging */ }
-    this.emit("cloud-usage", this.cloudUsageSummary(u));
+      fs.writeFileSync(this.usageFile, JSON.stringify(sanitizeStore(store)));
+    } catch { /* never crash because of usage tracking */ }
+    this.emit("provider-usage", this.usageSummary(store));
   }
 
-  cloudUsageSummary(u = this.readCloudUsage()) {
-    if (!this.cloud) return null;
+  /** Today's usage for the Today tab: the local model, and the cloud provider when there is one. */
+  usageSummary(store = this.readUsage()) {
+    const day = localDay();
+    const view = (p) => ({
+      requests: p.requests, retries: p.retries, fallbacks: p.fallbacks, notSent: p.notSent, healthChecks: p.healthChecks,
+      errors: p.errors,
+      reportedTokens: p.tokens.reportedPrompt + p.tokens.reportedCompletion,
+      estimatedTokens: p.tokens.estimatedPrompt + p.tokens.estimatedCompletion,
+      reportedRequests: p.tokens.reportedRequests, estimatedRequests: p.tokens.estimatedRequests,
+    });
+    const cloudId = this.cloud?.provider ?? "groq";
+    const g = providerDay(store, day, cloudId);
+    const off = this.cloudState.disabledReason;
     return {
-      model: shortModel(this.config.cloud.model),
-      requests: u.requests,
-      tokens: u.promptTokens + u.completionTokens,
-      fallbacks: u.fallbacks,
-      requestsLeftToday: u.limits?.requestsLeftToday ?? null,
-      requestsPerDay: u.limits?.requestsPerDay ?? null,
-      ready: this.cloudReady(),
-      pausedForSeconds: this.brainStatus().pausedForSeconds,
+      local: { provider: this.ollama.provider, label: "Ollama", model: this.activeModel(), available: this.localAvailable, ...view(providerDay(store, day, this.ollama.provider)) },
+      cloud: this.cloud ? {
+        provider: cloudId, label: this.cloud.label ?? "Groq", model: shortModel(this.config.cloud.model), ...view(g),
+        requestsLeftToday: g.limits?.requestsLeftToday ?? null, requestsPerDay: g.limits?.requestsPerDay ?? null,
+        ready: this.cloudReady(), pausedForSeconds: this.brainStatus().pausedForSeconds,
+        off: off ? (/HTTP 402/.test(off) ? "payment" : /key/.test(off) ? "key" : "model") : null,
+      } : null,
     };
   }
 
@@ -626,7 +647,7 @@ export class Mentor extends EventEmitter {
     }
     if (this.config.screenWatch.enabledAtStart) this.setScreenWatch(true);
     this.emitState();
-    if (this.cloud) this.emit("cloud-usage", this.cloudUsageSummary());
+    this.emit("provider-usage", this.usageSummary());
     // M1 Step 3: your code always stays on this laptop now, so Ollama answers almost everything. It's loaded at start
     // even when Groq is set up (before Step 3 it wasn't, because Groq answered first). Groq only answers general
     // questions you mark "no code".
@@ -733,6 +754,7 @@ export class Mentor extends EventEmitter {
   async checkCloud() {
     const model = this.config.cloud.model;
     const backup = this.localAvailable ? this.config.everydayModel : "none";
+    this.recordProviderUsage(this.cloud.provider ?? "groq", { healthCheck: true }); // the free model list is a request too
     try {
       const models = await this.cloud.listModels({ signal: AbortSignal.timeout(8000) });
       if (!models.includes(model)) {
@@ -1802,6 +1824,7 @@ export class Mentor extends EventEmitter {
           const why = describeProviderError(err, this.cloud.label ?? "Groq"); // Groq's words are unchanged
           fallbackNote = `☁ ${why}, so this answer came from ${model} on your laptop.`;
           if (!this.localAvailable) throw new Error(`${why}, and Ollama isn't running, so nobody can answer right now. Start the Ollama app as a backup.`);
+          this.recordProviderUsage(this.cloud.provider ?? "groq", { fallback: true }); // answered on the laptop instead
           this.info(fallbackNote, "warn");
           this.emit("job-reset", { model, hadPartial: streamed }); // new label, and throw away any half answer
           streamed = false;
@@ -1818,19 +1841,35 @@ export class Mentor extends EventEmitter {
         await this.useOnlyThisModel(model);
         const think = await this.thinkSetting(model);
         if (signal?.aborted) throw abortError();
-        raw = await this.ollama.chat({
-          model,
-          messages,
-          // M1 Step 4: generous timeouts (the first model load takes ~90 s); Stop still works at any time.
-          firstTokenMs: this.config.reliability.ollamaFirstTokenSeconds * 1000,
-          idleMs: this.config.reliability.ollamaIdleSeconds * 1000,
-          keepAlive: this.keepAlive(),
-          contextSize: contextSize ?? this.config.contextSize,
-          maxTokens: localMaxTokens,
-          think,
-          signal,
-          onThinking,
-          onToken,
+        const localId = this.ollama.provider;
+        this.recordProviderUsage(localId, { request: true, model }); // usage (M1 Step 5): counts and labels only
+        let stats = null;
+        try {
+          raw = await this.ollama.chat({
+            model,
+            messages,
+            // M1 Step 4: generous timeouts (the first model load takes ~90 s); Stop still works at any time.
+            firstTokenMs: this.config.reliability.ollamaFirstTokenSeconds * 1000,
+            idleMs: this.config.reliability.ollamaIdleSeconds * 1000,
+            keepAlive: this.keepAlive(),
+            contextSize: contextSize ?? this.config.contextSize,
+            maxTokens: localMaxTokens,
+            think,
+            signal,
+            onThinking,
+            onToken,
+            onStats: (s) => { stats = s; },
+          });
+        } catch (err) {
+          if (!signal?.aborted && !ai.isAbortError(err)) {
+            this.recordProviderUsage(localId, { error: err?.code === "OLLAMA_TIMEOUT" ? "ollama-timeout" : /fetch failed|ECONNREFUSED|ECONNRESET/i.test(`${err?.message} ${err?.cause?.code}`) ? "network" : "other" });
+          }
+          throw err;
+        }
+        // Ollama's own numbers where it REPORTED them; a count it left out (a cached prompt) is estimated, never 0.
+        this.recordProviderUsage(localId, {
+          tokens: { prompt: stats?.reported?.prompt ? stats.promptCount : null, completion: stats?.reported?.completion ? stats.evalCount : null },
+          estimate: { prompt: estimateTokens(messages.map((m) => (typeof m.content === "string" ? m.content : "")).join("\n")), completion: estimateTokens(raw) },
         });
       }
     } finally {
@@ -1860,11 +1899,14 @@ export class Mentor extends EventEmitter {
     const answerRoom = fitMaxTokens(messages, cloudMaxTokens(maxTokens, { engineering: engineering || senior }), this.cloudState.limits?.tokensPerMinute);
     const promptEstimate = Math.ceil(JSON.stringify(messages ?? []).length / 3.5);
     const blocked = limitProblem(this.cloudState, { neededTokens: promptEstimate + Math.min(answerRoom, 1024), options: this.healthOptions() });
+    const id = this.cloud.provider ?? "groq";
     if (blocked) {
-      throw new CloudError(blocked.reason === "daily-limit" ? "no requests left today" : "this minute's token limit would be exceeded", { reason: "rate-limit", retryAfterSeconds: Math.ceil(blocked.seconds) });
+      const notSent = new CloudError(blocked.reason === "daily-limit" ? "no requests left today" : "this minute's token limit would be exceeded", { reason: "rate-limit", retryAfterSeconds: Math.ceil(blocked.seconds) });
+      notSent.notSent = true; // usage: stopped BEFORE sending (no request reached Groq)
+      throw notSent;
     }
     const result = await withRetries(async (attempt) => {
-      this.recordCloudUsage({ request: true });
+      this.recordProviderUsage(id, { request: true, model: shortModel(this.config.cloud.model) });
       return this.cloud.chat({
         model: this.config.cloud.model,
         messages,
@@ -1882,9 +1924,14 @@ export class Mentor extends EventEmitter {
       maxRetries: isProbe(this.cloudState) ? 0 : r.cloudRetries,
       baseMs: r.retryBaseMs, maxMs: r.retryMaxMs, shortWaitSeconds: r.shortRateLimitWaitSeconds, signal,
       sleep: this.retrySleep,
-      onRetry: () => this.recordCloudUsage({ retry: true }),
+      onRetry: () => this.recordProviderUsage(id, { retry: true }),
     });
-    this.recordCloudUsage({ usage: result.usage, limits: result.limits });
+    // Groq's own numbers where it reported them; otherwise an estimate, kept apart and labeled as one.
+    this.recordProviderUsage(id, {
+      tokens: { prompt: result.usage?.promptTokens ?? null, completion: result.usage?.completionTokens ?? null },
+      estimate: { prompt: estimateTokens(messages.map((m) => (typeof m.content === "string" ? m.content : "")).join("\n")), completion: estimateTokens(result.text) },
+      limits: result.limits,
+    });
     if (!result.text.trim()) throw new CloudError("empty answer", { reason: "server" });
     recordSuccess(this.cloudState); // a working answer closes the circuit (a rate-limit pause isn't affected)
     return result.text;

@@ -194,3 +194,19 @@ Goal "a shopping API with products and orders". The deterministic `planProblems`
 - v1's "0 steps" were a parser problem caused by my header change: the model wrote 4 good steps under "STEPS (4 numbered steps):". v2's "0 steps" (run 1) was the model leaving STEPS out entirely.
 - The one v3 warning: "Steps 4, 5 don't say which files they create", which the deterministic check caught.
 - These are 3 runs per version, not a benchmark. The checks stay as a safety net either way.
+
+## Step 5 (2026-11-29): local usage per provider and the Today tab
+
+| Layer | Result |
+|---|---|
+| Unit total | **345 tests: 344 pass, 0 fail, 1 skipped** = 336 + 9 in `usage.test.js` |
+| Window: stop / teach / smoke / voice / cloud / code / build / audit / sandbox / layout | **14 / 19 / 11 / 26 (+1 timing line) / 17 / 28 / 22 / 13 / 10 / 15 ✔**, all exit 0 |
+| **Window total** | **10 suites, 175 checks, all pass** in one pass (cloud 15 → 17: the Ollama line with reported and estimated tokens apart; nothing estimated on the Groq line when Groq reported) |
+| Real VS Code | **8 ✔**, exit 0 |
+| Real database | **8 tests: 8 pass**; the password never appeared in the raw output |
+
+Notes:
+- **One full baseline run;** focused test files during development (68/68 twice for the affected files). The code hash (now including `ai.js`) was the same before and after the window pass; the learner's fingerprint was unchanged.
+- **Changed checks:** `cloud.test.js` reads `logs/provider-usage.json` and the `provider-usage` event (was `cloud-usage.json` and a `cloud-usage` event; the same numbers: 1 request, 160 reported tokens, 999 of 1,000 left). `reliability.test.js` reads the new file, and its health-check count now checks the increase (the start-up model-list check is counted too since Step 5).
+- `logs/provider-usage.json` is Git-ignored (`.gitignore:12 mentor/logs/`).
+- Screenshot looked at: `e2e-cloud-today.png` (the 💻 Ollama line above the ☁ Groq line, same style; reported and ≈ estimated tokens labeled apart).

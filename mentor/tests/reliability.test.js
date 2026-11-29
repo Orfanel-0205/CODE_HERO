@@ -226,7 +226,8 @@ async function setup(t, { overrides = {} } = {}) {
   });
   const done = () => events.filter((e) => e.type === "job-done").map((e) => e.data);
   const groqChats = () => groq.requests.filter((r) => r.path.endsWith("/chat/completions")).length;
-  const usage = () => JSON.parse(fs.readFileSync(path.join(root, "logs", "cloud-usage.json"), "utf8"));
+  // M1 Step 5: today's Groq numbers from the local per-provider store (was logs/cloud-usage.json).
+  const usage = () => Object.values(JSON.parse(fs.readFileSync(path.join(root, "logs", "provider-usage.json"), "utf8")).days)[0].groq;
   const audit = async () => {
     await mentor.audit.flush();
     const dir = path.join(root, "logs", "audit");
@@ -265,13 +266,14 @@ test("core: Groq keeps failing → after 2 retries Ollama answers, the circuit o
   assert.equal(check.ms, 60_000, "a health check is scheduled in 60 s");
   groq.fail = null;
   const modelChecksBefore = groq.requests.filter((r) => r.path.endsWith("/models")).length;
+  const healthChecksBefore = usage().healthChecks; // (the start-up model-list check is counted too, since M1 Step 5)
   await check.fn();
   assert.equal(groq.requests.filter((r) => r.path.endsWith("/models")).length, modelChecksBefore + 1, "the check used the free model list...");
   assert.equal(groqChats(), 3, "...never a chat request");
   assert.equal(mentor.status().brain.pausedForSeconds, 0, "the pause ended early (half-open)");
   assert.equal(mentor.cloudState.openCount, 1, "but the backoff is kept until a real chat answer works");
   assert.ok(events.some((e) => e.type === "info" && /can be reached again/.test(e.data.message)));
-  assert.equal(usage().healthChecks, 1, "health checks are counted locally too");
+  assert.equal(usage().healthChecks, healthChecksBefore + 1, "health checks are counted locally too");
   await mentor.ask("one more", { general: true });
   assert.equal(done().at(-1).brain, "cloud");
   assert.equal(groqChats(), 4, "the probe was one attempt");

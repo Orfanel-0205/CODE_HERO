@@ -91,6 +91,9 @@ export async function chat({
         loadSeconds: (data.load_duration ?? 0) / 1e9,
         totalSeconds: (data.total_duration ?? 0) / 1e9,
         doneReason: data.done_reason ?? "",
+        // M1 Step 5: did Ollama REPORT these counts? (It leaves prompt_eval_count out when the prompt was cached; the
+        // 0s above are then not real numbers, and usage tracking mustn't store them as measured.)
+        reported: { prompt: data.prompt_eval_count != null, completion: data.eval_count != null },
       });
     }
   };

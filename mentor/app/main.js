@@ -91,7 +91,7 @@ function send(type, data = null) {
 
 for (const type of ["info", "ready", "state", "job-start", "loading", "thinking", "token", "job-done",
   "job-error", "job-cancelled", "queued", "checking", "evidence", "stopped", "activity", "watch-ok", "countdown",
-  "editor", "editor-connection", "terminal", "teaching", "tests", "analysis", "cloud-usage", "job-reset",
+  "editor", "editor-connection", "terminal", "teaching", "tests", "analysis", "provider-usage", "job-reset",
   "proposal", "code-gate", "live", "project-plan", "git-coach", "db-status", "audit-status", "sandbox-status"]) {
   mentor.on(type, (data) => send(type, data));
 }
@@ -376,7 +376,7 @@ ipcMain.handle("mentor:init", async () => ({
   stats: mentor.todayStats(),
   editor: mentor.editorSummary(true),
   teaching: teacher.snapshot(),
-  cloudUsage: mentor.cloudUsageSummary(),
+  providerUsage: mentor.usageSummary(), // M1 Step 5: local usage per provider (counts only)
   live: live.recent,
   plan: planner.view(),
   db: mentor.dbStatus,

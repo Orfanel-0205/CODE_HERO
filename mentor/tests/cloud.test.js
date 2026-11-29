@@ -97,12 +97,15 @@ test("a general question you mark 'no code' goes to Groq: it streams, is labeled
   assert.ok(events.filter((e) => e.type === "token").length > 1, "the answer streamed in pieces");
   assert.equal(groqChats()[0].body.reasoning_effort, "low", "everyday mode thinks quickly");
   assert.ok(groqChats()[0].body.max_completion_tokens >= 2048, "reasoning models get room to think");
-  const usage = JSON.parse(fs.readFileSync(path.join(root, "logs", "cloud-usage.json"), "utf8"));
+  // M1 Step 5: local usage per provider (was logs/cloud-usage.json and a "cloud-usage" event, Groq only).
+  const store = JSON.parse(fs.readFileSync(path.join(root, "logs", "provider-usage.json"), "utf8"));
+  const usage = Object.values(store.days)[0].groq;
   assert.equal(usage.requests, 1);
-  assert.equal(usage.promptTokens + usage.completionTokens, 160);
+  assert.equal(usage.tokens.reportedPrompt + usage.tokens.reportedCompletion, 160, "Groq's own numbers, stored as reported");
+  assert.equal(usage.tokens.estimatedPrompt + usage.tokens.estimatedCompletion, 0, "nothing estimated: Groq reported them");
   assert.equal(usage.limits.requestsLeftToday, 999);
-  const summary = events.filter((e) => e.type === "cloud-usage").at(-1).data;
-  assert.deepEqual([summary.requests, summary.tokens, summary.requestsLeftToday, summary.requestsPerDay], [1, 160, 999, 1000]);
+  const summary = events.filter((e) => e.type === "provider-usage").at(-1).data.cloud;
+  assert.deepEqual([summary.requests, summary.reportedTokens, summary.requestsLeftToday, summary.requestsPerDay], [1, 160, 999, 1000]);
 
   mentor.toggleMode();
   mentor.ask("explain closures deeply", { general: true });

@@ -81,7 +81,7 @@ const handlers = {
   activity: ({ today, stats }) => renderToday(today, stats),
   resources: renderResources,
   "watch-ok": ({ app }) => setStatus(`Looked at your screen (${app}): all good.`, "dim"),
-  "cloud-usage": renderCloudUsage,
+  "provider-usage": renderUsage,
   proposal: renderProposal,
   "code-gate": renderCodeGate,
   live: renderLive,
@@ -138,7 +138,7 @@ async function init() {
   renderToday(data.today, data.stats);
   if (data.editor?.file) updateEditor(data.editor);
   if (data.teaching) renderTeaching(data.teaching);
-  renderCloudUsage(data.cloudUsage);
+  renderUsage(data.providerUsage);
   for (const event of data.live ?? []) renderLive(event);
   if (data.plan) renderPlan(data.plan);
   renderDb(data.db);
@@ -732,17 +732,38 @@ function renderProposal(p) {
   }
 }
 
-// Today's Groq use, so you can see how much of the free plan is left (Phase 4.5).
-function renderCloudUsage(u) {
+// Today's use of each AI provider (Phase 4.5; M1 Step 5: one line per provider, from local counts only).
+// Tokens the provider REPORTED and tokens Kiritan ESTIMATED (≈, only where nothing was reported) are shown apart.
+const shortCount = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n));
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function usageParts(u, label) {
+  const parts = [plural(u.requests, "request")];
+  if (u.reportedTokens || !u.estimatedTokens) parts.push(`${shortCount(u.reportedTokens)} tokens reported by ${label}`);
+  if (u.estimatedTokens) parts.push(`≈${shortCount(u.estimatedTokens)} tokens estimated (not reported)`);
+  if (u.retries) parts.push(`${u.retries} ${u.retries === 1 ? "retry" : "retries"}`);
+  const errors = Object.entries(u.errors ?? {}).map(([reason, n]) => `${n} ${reason}`);
+  if (errors.length) parts.push(`errors: ${errors.join(", ")}`);
+  return parts;
+}
+
+function renderUsage(usage) {
+  if (!usage) return;
+  const l = usage.local;
+  $("local-usage").textContent = `💻 ${l.label} (${l.model}) today: ${usageParts(l, l.label).join(" · ")}${l.available ? "" : " · not running"}`;
   const box = $("cloud-usage");
+  const u = usage.cloud;
   box.classList.toggle("hidden", !u);
   if (!u) return;
-  const tokens = u.tokens >= 1000 ? `${(u.tokens / 1000).toFixed(1)}K` : String(u.tokens);
-  const parts = [`☁ Groq (${u.model}) today: ${u.requests} request${u.requests === 1 ? "" : "s"} · ${tokens} tokens`];
+  const parts = usageParts(u, u.label);
   if (u.requestsLeftToday != null && u.requestsPerDay) parts.push(`${u.requestsLeftToday.toLocaleString()} of ${u.requestsPerDay.toLocaleString()} requests left`);
   if (u.fallbacks) parts.push(`${u.fallbacks} answered on your laptop instead`);
-  if (!u.ready) parts.push(u.pausedForSeconds ? `paused for ${u.pausedForSeconds} s` : "off (check the key)");
-  box.textContent = parts.join(" · ");
+  if (u.notSent) parts.push(`${u.notSent} not sent (a limit was reached)`);
+  if (!u.ready) {
+    const off = { payment: "off (it asked for payment; Kiritan never pays)", key: "off (check the key)", model: "off (model not offered)" }[u.off];
+    parts.push(off ?? (u.pausedForSeconds ? `paused for ${u.pausedForSeconds} s` : "paused"));
+  }
+  box.textContent = `☁ ${u.label} (${u.model}) today: ${parts.join(" · ")}`;
 }
 
 function renderResources({ appMB, loaded, gpu, waiting }) {

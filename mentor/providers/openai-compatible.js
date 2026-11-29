@@ -226,7 +226,8 @@ export function createOpenAICompatible({
       return {
         text,
         limits,
-        usage: usage ? { promptTokens: usage.prompt_tokens ?? 0, completionTokens: usage.completion_tokens ?? 0 } : null,
+        // M1 Step 5: a count the provider didn't send is null ("not reported"), never an invented 0.
+        usage: usage ? { promptTokens: usage.prompt_tokens ?? null, completionTokens: usage.completion_tokens ?? null } : null,
       };
     },
   };
