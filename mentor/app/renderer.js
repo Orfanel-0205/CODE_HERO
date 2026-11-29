@@ -991,8 +991,9 @@ function setupButtons() {
     interruptSpeech(); // a new question means the old answer can stop talking
     const general = generalOn();
     // M1 Step 3: the line under the box shows the EXACT decision for this question before it's sent.
-    if (general) await updateDestination(question);
-    api.ask(question, { general });
+    // M1 Step 4: and that shown decision is the upper limit: ☁ only if ☁ was shown (no answer → local).
+    const shown = general ? await updateDestination(question) : null;
+    api.ask(question, { general, allowCloud: shown?.cloud === true });
     input.value = "";
     if (general) setGeneral(false); // a per-question choice: off again after sending
     else updateDestination();
@@ -1168,13 +1169,16 @@ async function updateDestination(question = $("ask-input").value) {
   const seq = (ui.previewSeq = (ui.previewSeq ?? 0) + 1);
   try {
     const d = await api.previewRoute(question, { general: generalOn() });
-    if (!d || seq !== ui.previewSeq) return; // a newer preview is already on its way
+    if (!d || seq !== ui.previewSeq) return d ?? null; // a newer preview is already on its way
     const line = $("ask-destination");
     line.textContent = d.text;
     line.classList.toggle("cloud", Boolean(d.cloud));
     line.dataset.provider = d.provider ?? "";
     line.dataset.reason = d.reason ?? "";
-  } catch { /* keep the last line */ }
+    return d;
+  } catch {
+    return null; // keep the last line; the caller treats "no answer" as local
+  }
 }
 
 function applyStatus(status) {

@@ -396,7 +396,9 @@ ipcMain.handle("mentor:ask", (_event, question, options) => {
   const text = String(question ?? "").slice(0, 2000);
   // M1 Step 3: only an explicit true counts as "general, no code" (per question); anything else stays local.
   const general = options?.general === true;
-  if (!teacher.routeQuestion(text)) mentor.ask(text, { general }); // "teach me loops" opens Teach mode (no AI)
+  // M1 Step 4: the cloud is allowed only if the window SHOWED ☁ for this question (missing → local, fail closed).
+  const allowCloud = options?.allowCloud === true;
+  if (!teacher.routeQuestion(text)) mentor.ask(text, { general, allowCloud }); // "teach me loops" opens Teach mode (no AI)
 });
 // M1 Step 3: where a question would go, shown under the ask box before you send it (no AI call, nothing sent).
 ipcMain.handle("mentor:preview-route", (_event, question, options) =>

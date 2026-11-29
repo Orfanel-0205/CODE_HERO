@@ -16,8 +16,10 @@ import * as ai from "./ai.js";
 import { describeCloudError, cloudMaxTokens, fitMaxTokens, CloudError, DEFAULT_ENV_FILE } from "./cloud.js";
 import { createRegistry } from "./providers/registry.js";
 import { chooseRoute, describeDestination } from "./providers/router.js";
-import { classifyRequest, GENERAL_KIND, proseSecrets } from "./providers/policy.js";
+import { classifyRequest, GENERAL_KIND } from "./providers/policy.js";
 import { describeProviderError } from "./providers/errors.js";
+import { withRetries } from "./providers/reliability.js";
+import { newHealthState, recordFailure, recordSuccess, recordLimits, limitProblem, HealthMonitor } from "./providers/health.js";
 import { createSqlChecker, readDatabaseUrl, usesExamplePassword } from "./db.js";
 import * as prompts from "./prompts.js";
 import * as screen from "./screen.js";
@@ -120,6 +122,19 @@ const DEFAULT_CONFIG = {
     // then only for general questions you mark "no code", and never as a fallback. No such provider exists today.
     mayTrainProviders: false,
   },
+  reliability: {
+    // M1 Step 4 (providers/reliability.js and providers/health.js).
+    cloudRetries: 2,               // temporary failures only (network, 5xx, a short rate limit), never after the first word
+    retryBaseMs: 500,              // backoff: 0.5 s, 1 s, ... with jitter, at most retryMaxMs
+    retryMaxMs: 4000,
+    shortRateLimitWaitSeconds: 5,  // a 429 that asks to wait longer isn't retried: the provider pauses instead
+    circuitOpenSeconds: 60,        // after a failed request: paused 60 s, doubling up to circuitMaxOpenSeconds
+    circuitMaxOpenSeconds: 600,
+    healthCheckSeconds: 60,        // while a provider is down: a free model-list check, 60 s doubling up to 10 min
+    healthCheckMaxSeconds: 600,
+    ollamaFirstTokenSeconds: 240,  // the first model load takes ~90 s
+    ollamaIdleSeconds: 90,         // the answer stopped for this long → give up (Stop still works at any time)
+  },
   audit: {
     enabled: true,             // M0 Step 3: a signed, chained log of what Kiritan does (detection, not prevention)
     maxSegmentMB: 5,           // a new file every 5 MB
@@ -135,7 +150,7 @@ const DEFAULT_CONFIG = {
   engineeringContextSize: 8192,
   maxFileKB: 60,
 };
-const GROUP_SETTINGS = ["voicevox", "screenWatch", "verify", "vscode", "voiceInput", "cloud", "privacy", "audit", "logs"];
+const GROUP_SETTINGS = ["voicevox", "screenWatch", "verify", "vscode", "voiceInput", "cloud", "privacy", "reliability", "audit", "logs"];
 
 const wait = (ms, signal) => new Promise((resolve, reject) => {
   const timer = setTimeout(resolve, ms);
@@ -237,12 +252,18 @@ export class Mentor extends EventEmitter {
     this.config = config ?? loadConfig();
     this.config.cloud ??= { ...DEFAULT_CONFIG.cloud };
     this.config.privacy ??= { ...DEFAULT_CONFIG.privacy };
+    this.config.reliability = { ...DEFAULT_CONFIG.reliability, ...(this.config.reliability ?? {}) };
     // M1 Step 2: the providers come from the registry. Ollama (this laptop) always; the cloud brain (Groq) only when
     // a key was found. The key goes straight from .env into the client and stays there.
     this.providers = createRegistry({ config: this.config, envFile, cloudClient: deps.cloud });
     this.ollama = this.providers.local;
     this.cloud = this.providers.cloud;
-    this.cloudState = { pausedUntil: 0, disabledReason: null, limits: null, lastFallback: null };
+    // M1 Step 4: pauses, the circuit breaker, "switched off" and the last limit headers (providers/health.js).
+    this.cloudState = newHealthState();
+    this.healthSchedule = deps.healthSchedule; // tests drive the health checks themselves (no real waiting)
+    this.retrySleep = deps.sleep;              // and the waits between retries
+    this.cloudMonitor = null;
+    this.ollamaMonitor = null;
     // SQL checks (Phase 4.6): a limited user in a separate test database; every check is rolled back.
     const databaseUrl = readDatabaseUrl(envFile);
     this.sql = deps.sql ?? (databaseUrl ? createSqlChecker({ url: databaseUrl }) : null);
@@ -411,11 +432,12 @@ export class Mentor extends EventEmitter {
    * and screen always stay on this laptop. Only a question you marked "general, no code" (optIn, for that one
    * question) that passes every content check may go to the cloud provider.
    */
-  chooseBrain(kind, messages = [], { optIn = false } = {}) {
+  chooseBrain(kind, messages = [], { optIn = false, allowCloud = true } = {}) {
     return chooseRoute({
       kind,
       messages,
       optIn: optIn === true,
+      allowCloud: allowCloud === true, // false: the window showed 💻 for this question (M1 Step 4)
       cloud: this.cloud ? (this.cloud.provider ?? "groq") : null,
       cloudPrivacy: this.cloud?.privacy ?? "unknown", // a client that doesn't declare its class is never used
       cloudReady: this.cloudReady(),
@@ -437,16 +459,78 @@ export class Mentor extends EventEmitter {
     return { ...describeDestination(route, { cloudLabel: this.cloud?.label ?? "the cloud provider" }), general: general === true };
   }
 
-  /** After a Groq failure: pause it (limit, outage) or switch it off (bad key) and say so once. */
+  /**
+   * After a Groq request failed (after its retries): switch it off (bad key, HTTP 402), pause it (rate limit), or open
+   * the circuit (outage: 60 s, doubling up to 10 min, with free health checks meanwhile). M1 Step 4: providers/health.js.
+   */
   cloudFailed(err) {
-    const now = Date.now();
-    if (err.reason === "auth") this.cloudState.disabledReason = "The Groq key isn't valid. Check mentor/.env, then restart Kiritan.";
-    else if (err.reason === "rate-limit") this.cloudState.pausedUntil = now + Math.min(3600, err.retryAfterSeconds ?? 60) * 1000;
-    else if (["network", "timeout", "server"].includes(err.reason)) this.cloudState.pausedUntil = now + 60_000;
-    // "too-large" and "bad-request" only affect this one request.
-    this.cloudState.lastFallback = { at: new Date().toISOString(), reason: err.reason };
+    const label = this.cloud?.label ?? "Groq";
+    const outcome = recordFailure(this.cloudState, err, { label, options: this.healthOptions() });
+    if (err.reason === "payment-required") {
+      // $0 budget: a provider that asks for payment is never used again in this session.
+      this.audit.record("provider.disabled", { provider: this.cloud?.provider ?? "groq", reason: "payment-required", status: 402 });
+      this.info(`☁ ${this.cloudState.disabledReason}`, "warn");
+    }
+    if (outcome === "circuit-open") this.startCloudHealthChecks();
     this.recordCloudUsage({ fallback: true });
     this.emitState();
+  }
+
+  healthOptions() {
+    const r = this.config.reliability;
+    return {
+      circuitOpenSeconds: r.circuitOpenSeconds, circuitMaxOpenSeconds: r.circuitMaxOpenSeconds, maxPauseSeconds: 86400,
+      checkSeconds: r.healthCheckSeconds, checkMaxSeconds: r.healthCheckMaxSeconds,
+    };
+  }
+
+  /** While Groq's circuit is open: check the FREE model list (no chat tokens); the first success closes the circuit. */
+  startCloudHealthChecks() {
+    if (!this.cloud || this.shuttingDown) return;
+    this.cloudMonitor ??= new HealthMonitor({
+      options: this.healthOptions(),
+      schedule: this.healthSchedule,
+      check: async () => {
+        try {
+          const models = await this.cloud.listModels({ signal: AbortSignal.timeout(8000) });
+          this.recordCloudUsage({ healthCheck: true });
+          return models.includes(this.config.cloud.model);
+        } catch (err) {
+          this.recordCloudUsage({ healthCheck: true });
+          if (err?.reason === "auth" || err?.reason === "payment-required") {
+            recordFailure(this.cloudState, err, { label: this.cloud.label ?? "Groq", options: this.healthOptions() });
+            this.cloudMonitor?.stop();
+            this.emitState();
+          }
+          return false;
+        }
+      },
+      onHealthy: () => {
+        recordSuccess(this.cloudState);
+        this.info(`☁ ${this.cloud.label ?? "Groq"} can be reached again (checked with the free model list).`, "ok");
+        this.emitState();
+      },
+    });
+    if (!this.cloudState.disabledReason) this.cloudMonitor.start();
+  }
+
+  /** When Ollama wasn't running at start: check its FREE model list until it is, then your code can be answered again. */
+  startOllamaHealthChecks() {
+    if (this.shuttingDown) return;
+    this.ollamaMonitor ??= new HealthMonitor({
+      options: this.healthOptions(),
+      schedule: this.healthSchedule,
+      check: async () => {
+        this.state.installedModels = await this.ollama.listModels();
+        return this.hasModel(this.config.everydayModel);
+      },
+      onHealthy: () => {
+        this.localAvailable = true;
+        this.info(`✓ Ollama is running now (${this.config.everydayModel}). Your code can be answered again.`, "ok");
+        this.emitState();
+      },
+    });
+    this.ollamaMonitor.start();
   }
 
   // Today's Groq usage, so you can see how much of the free plan is left (Today tab).
@@ -456,13 +540,17 @@ export class Mentor extends EventEmitter {
       const saved = JSON.parse(fs.readFileSync(this.usageFile, "utf8"));
       if (saved.day === today) return saved;
     } catch { /* first use today */ }
-    return { day: today, requests: 0, promptTokens: 0, completionTokens: 0, fallbacks: 0, limits: null };
+    return { day: today, requests: 0, promptTokens: 0, completionTokens: 0, fallbacks: 0, retries: 0, healthChecks: 0, limits: null };
   }
 
-  recordCloudUsage({ usage = null, limits = null, request = false, fallback = false } = {}) {
+  // Local only (logs/cloud-usage.json): every attempt counts as a request (a retry uses quota too); M1 Step 4 adds
+  // retries and health checks. Nothing is ever sent anywhere.
+  recordCloudUsage({ usage = null, limits = null, request = false, fallback = false, retry = false, healthCheck = false } = {}) {
     const u = this.readCloudUsage();
     if (request) u.requests++;
     if (fallback) u.fallbacks++;
+    if (retry) u.retries = (u.retries ?? 0) + 1;
+    if (healthCheck) u.healthChecks = (u.healthChecks ?? 0) + 1;
     if (usage) {
       u.promptTokens += usage.promptTokens;
       u.completionTokens += usage.completionTokens;
@@ -524,6 +612,7 @@ export class Mentor extends EventEmitter {
       // Groq can still answer. Only screen-text jobs (Look, screen watch) need Ollama.
       this.localAvailable = false;
       this.info(`⚠ ${err.message} Until Ollama runs, only general questions you mark "no code" can be answered (by Groq). Everything with your code needs Ollama.`, "warn");
+      this.startOllamaHealthChecks(); // M1 Step 4: notices when Ollama starts (free model list, backing off to 10 min)
     }
     if (this.cloud) await this.checkCloud();
     if (this.sql) this.checkDatabase(); // in the background: never slows down the start
@@ -651,9 +740,12 @@ export class Mentor extends EventEmitter {
       this.info(`☁ Groq (${shortModel(model)}) is ready for general questions you mark "no code". Your code, files, terminal and screen always stay on this laptop (${backup}).`, "ok");
     } catch (err) {
       if (!(err instanceof CloudError) && err?.name !== "TimeoutError") throw err;
-      if (err.reason === "auth") this.cloudState.disabledReason = "The Groq key isn't valid. Check mentor/.env, then restart Kiritan.";
-      else this.cloudState.pausedUntil = Date.now() + 60_000;
-      this.info(`⚠ ${err.reason === "auth" ? this.cloudState.disabledReason : `${describeCloudError(err)}. I'll try again in a minute.`} Using ${backup} for now.`, "warn");
+      // M1 Step 4: the same rules as a failed request (switched off / paused / circuit open with free health checks).
+      const failure = err instanceof CloudError ? err : new CloudError("timed out", { reason: "timeout" });
+      const outcome = recordFailure(this.cloudState, failure, { label: this.cloud.label ?? "Groq", options: this.healthOptions() });
+      if (failure.reason === "payment-required") this.audit.record("provider.disabled", { provider: this.cloud.provider ?? "groq", reason: "payment-required", status: 402 });
+      if (outcome === "circuit-open") this.startCloudHealthChecks();
+      this.info(`⚠ ${this.cloudState.disabledReason ?? `${describeCloudError(failure)}. I'll check again in a minute.`} Using ${backup} for now.`, "warn");
     }
   }
 
@@ -671,6 +763,8 @@ export class Mentor extends EventEmitter {
 
   async shutdown() {
     this.shuttingDown = true;
+    this.cloudMonitor?.stop();
+    this.ollamaMonitor?.stop();
     for (const wake of this.editorWaiters) wake(); // let VS Code's waiting request finish
     this.cancelEverything();
     clearInterval(this.screenTimer);
@@ -759,10 +853,12 @@ export class Mentor extends EventEmitter {
    * general: true only when YOU marked this one question "general, no code" (M1 Step 3). Then nothing is attached,
    * and it may go to the cloud provider if it passes every content check. Otherwise it stays on this laptop.
    */
-  ask(question, { general = false } = {}) {
+  // allowCloud (M1 Step 4): false when the window SHOWED 💻 for this question; it then stays local even if the cloud
+  // becomes available before it's sent. (Callers without a preview, like tests, keep the default.)
+  ask(question, { general = false, allowCloud = true } = {}) {
     const text = String(question ?? "").trim();
     if (!text) return Promise.resolve({ id: null, status: "rejected" });
-    return this.enqueue({ type: "ask", question: text, general: general === true });
+    return this.enqueue({ type: "ask", question: text, general: general === true, allowCloud: allowCloud === true });
   }
 
   reviewFile(file, { reviewMode, auto = false, content, focus } = {}) {
@@ -1387,30 +1483,23 @@ export class Mentor extends EventEmitter {
   // M1 Step 3: a question you marked "general, no code". Nothing is attached: no file, selection, check results,
   // editor facts or terminal output. The router still runs every content check; anything that fails one is answered
   // on this laptop (fail closed).
-  async runGeneralQuestion({ question }, signal) {
+  // (M1 Step 4: secrets typed as plain words are now hidden in EVERY request and log by privacy.js.)
+  async runGeneralQuestion({ question, allowCloud = true }, signal) {
     const model = this.activeModel();
-    // A secret typed as plain words ("my password is Bear2027z") matches none of M0's patterns, and a general question
-    // has no attached code where the same value could be recognized. So, for this job only, such values join M0's
-    // known secrets: they become placeholders in the request (it stays local anyway: policy.js) and in the logs.
-    const prose = proseSecrets(question);
-    registerKnownSecrets(prose);
-    try {
-      await this.talkToAI({
-        title: `You asked (general, no code): ${question}`,
-        kind: GENERAL_KIND,
-        optIn: true,
-        model,
-        messages: prompts.generalQuestionMessages({ question, ctx: this.context(model) }),
-        facts: question,
-        signal,
-      });
-    } finally {
-      forgetKnownSecrets(prose);
-    }
+    await this.talkToAI({
+      title: `You asked (general, no code): ${question}`,
+      kind: GENERAL_KIND,
+      optIn: true,
+      allowCloud,
+      model,
+      messages: prompts.generalQuestionMessages({ question, ctx: this.context(model) }),
+      facts: question,
+      signal,
+    });
   }
 
-  async runQuestion({ question, selection = null, general = false }, signal) {
-    if (general === true) return this.runGeneralQuestion({ question }, signal);
+  async runQuestion({ question, selection = null, general = false, allowCloud = true }, signal) {
+    if (general === true) return this.runGeneralQuestion({ question, allowCloud }, signal);
     const model = this.activeModel();
     // The file open in VS Code wins. Without VS Code: the most recently changed file.
     const open = this.activeEditor();
@@ -1624,8 +1713,9 @@ export class Mentor extends EventEmitter {
     title, kind, model, messages, signal, file = null, code = null, codeLanguage = null,
     evidence = null, facts = "", reviewMode = null, contextSize, maxTokens, codeLineLimit = null, quiet = false,
     fixLine = null, tests = null, analysis = null, proven = undefined, transform = null, secretWarnings = [], optIn = false,
+    allowCloud = true,
   }) {
-    const route = this.chooseBrain(kind, messages, { optIn });
+    const route = this.chooseBrain(kind, messages, { optIn, allowCloud });
     this.emit("job-start", {
       kind, title, model: this.brainLabel(route, model), reviewMode, brain: route.cloud ? "cloud" : "local",
       file: file ? this.label(file) : null,
@@ -1723,6 +1813,9 @@ export class Mentor extends EventEmitter {
         raw = await this.ollama.chat({
           model,
           messages,
+          // M1 Step 4: generous timeouts (the first model load takes ~90 s); Stop still works at any time.
+          firstTokenMs: this.config.reliability.ollamaFirstTokenSeconds * 1000,
+          idleMs: this.config.reliability.ollamaIdleSeconds * 1000,
           keepAlive: this.keepAlive(),
           contextSize: contextSize ?? this.config.contextSize,
           maxTokens: localMaxTokens,
@@ -1746,23 +1839,44 @@ export class Mentor extends EventEmitter {
     return { raw, brain, model: brain === "cloud" ? this.brainLabel(route, model) : model, fallbackNote, hidden: privacy.hidden, mask: privacy.mask };
   }
 
-  /** One request to Groq. Senior mode asks the same model to think harder. */
+  /**
+   * One Groq answer. Senior mode asks the same model to think harder. M1 Step 4:
+   *   - BEFORE sending: a limit Groq already reported (0 requests left today, too few tokens left this minute) means
+   *     it isn't sent at all; Groq pauses until that limit resets (providers/health.js limitProblem).
+   *   - temporary failures are retried (at most cloudRetries), never after the first streamed piece, and Stop always
+   *     wins (providers/reliability.js). Every attempt is counted locally as a request.
+   */
   async askCloud({ messages, maxTokens, engineering, signal, onThinking, onToken }) {
-    this.recordCloudUsage({ request: true });
     const senior = this.state.mode === "senior";
-    const result = await this.cloud.chat({
-      model: this.config.cloud.model,
-      messages,
-      maxTokens: fitMaxTokens(messages, cloudMaxTokens(maxTokens, { engineering: engineering || senior }), this.cloudState.limits?.tokensPerMinute),
-      reasoningEffort: senior ? "high" : this.config.cloud.reasoningEffort,
-      timeoutMs: this.config.cloud.timeoutSeconds * 1000,
-      signal,
-      onThinking,
-      onToken,
-      onLimits: (limits) => { this.cloudState.limits = limits; },
+    const r = this.config.reliability;
+    const answerRoom = fitMaxTokens(messages, cloudMaxTokens(maxTokens, { engineering: engineering || senior }), this.cloudState.limits?.tokensPerMinute);
+    const promptEstimate = Math.ceil(JSON.stringify(messages ?? []).length / 3.5);
+    const blocked = limitProblem(this.cloudState, { neededTokens: promptEstimate + Math.min(answerRoom, 1024), options: this.healthOptions() });
+    if (blocked) {
+      throw new CloudError(blocked.reason === "daily-limit" ? "no requests left today" : "this minute's token limit would be exceeded", { reason: "rate-limit", retryAfterSeconds: Math.ceil(blocked.seconds) });
+    }
+    const result = await withRetries(async (attempt) => {
+      this.recordCloudUsage({ request: true });
+      return this.cloud.chat({
+        model: this.config.cloud.model,
+        messages,
+        maxTokens: answerRoom,
+        reasoningEffort: senior ? "high" : this.config.cloud.reasoningEffort,
+        timeoutMs: this.config.cloud.timeoutSeconds * 1000,
+        signal,
+        // From the first piece on (an answer word or hidden thinking), a failure is never retried.
+        onThinking: () => { attempt.streamed = true; onThinking?.(); },
+        onToken: (piece) => { attempt.streamed = true; onToken?.(piece); },
+        onLimits: (limits) => recordLimits(this.cloudState, limits),
+      });
+    }, {
+      maxRetries: r.cloudRetries, baseMs: r.retryBaseMs, maxMs: r.retryMaxMs, shortWaitSeconds: r.shortRateLimitWaitSeconds, signal,
+      sleep: this.retrySleep,
+      onRetry: () => this.recordCloudUsage({ retry: true }),
     });
     this.recordCloudUsage({ usage: result.usage, limits: result.limits });
     if (!result.text.trim()) throw new CloudError("empty answer", { reason: "server" });
+    recordSuccess(this.cloudState); // a working answer closes the circuit (a rate-limit pause isn't affected)
     return result.text;
   }
 

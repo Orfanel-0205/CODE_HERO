@@ -139,11 +139,47 @@ function looksLikeName(value) {
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const lineAt = (text, index) => text.slice(0, index).split("\n").length;
 
+// ---------- Secrets written as plain words (M1 Step 4, the learner's decision B) ----------
+// "my password is Bear2027z", "api key: abc123xyz789". The rules above need code-like syntax (password = "..."), so such
+// a value was only hidden when it ALSO appeared in recognizable code. Now it's found in the PROSE of every AI request
+// (protectMessages) and of everything written to disk (scrubText). Prose = outside Kiritan's attachment blocks
+// (<<< ... >>>) and code blocks (```), so code sent to the AI isn't changed by this (code keeps the rules above).
+// A value needs 6+ characters with a digit or a symbol, and mustn't be a code expression (req.headers.authorization,
+// process.env.X, a call). The commit scanner (scanSecrets) and redactSecrets don't use it: commits are code and docs,
+// where such sentences appear as examples.
+const PROSE_SECRET = /\b(?:passwords?|passwd|pwd|passcodes?|passphrases?|pins?|tokens?|keys?|api[ _-]?keys?|secrets?|access[ _-]?keys?|private[ _-]?keys?)\b(?:\s*[:=]\s*|\s+(?:is|was|of)\s+|\s+)["'`]?([^\s"'`]{6,})/gi;
+const CODE_EXPRESSION = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$|[(){}[\]]/;
+
+/** Attachment and code blocks blanked out with spaces (same length, so positions and line numbers stay right). */
+function proseOnly(text) {
+  return text.replace(/<<<[\s\S]*?>>>|```[\s\S]*?```/g, (block) => block.replace(/[^\n]/g, " "));
+}
+
+function locateProse(text) {
+  const found = [];
+  PROSE_SECRET.lastIndex = 0;
+  for (const match of proseOnly(text).matchAll(PROSE_SECRET)) {
+    const value = match[1].replace(/[.,;:!?)\]]+$/, "");
+    if (value.length < 6 || !/[\d\W_]/.test(value)) continue;
+    if (CODE_EXPRESSION.test(value) || isPlaceholderValue(value) || ENV_NAME_VALUE.test(value)) continue;
+    const start = match.index + match[0].lastIndexOf(match[1]);
+    found.push({ rule: "prose-secret", label: "secret written in words", start, end: start + value.length });
+  }
+  return found;
+}
+
+/** The values of secrets written as plain words (used by the general-question check in providers/policy.js). */
+export function proseSecretValues(text) {
+  const t = String(text ?? "");
+  return locateProse(t).map((f) => t.slice(f.start, f.end));
+}
+
 /**
  * Every secret occurrence as { rule, label, line, start, end } (start/end of the SECRET part only).
  * Used internally; callers outside this file get findings without positions or values.
+ * prose: also secrets written as plain words (AI requests and saved text only, M1 Step 4).
  */
-function locate(text) {
+function locate(text, { prose = false } = {}) {
   const found = [];
   for (const rule of SECRET_RULES) {
     rule.pattern.lastIndex = 0;
@@ -160,6 +196,9 @@ function locate(text) {
       found.push({ rule: "known-secret", label: "known secret from mentor/.env", start: match.index, end: match.index + value.length });
     }
   }
+  // Last, so that when a plain-words match covers the same text as a known format (a Groq key after "my key is"),
+  // the specific rule and its label win (the sort below is stable).
+  if (prose) found.push(...locateProse(text));
   // Overlaps (e.g. a known value that is also a Groq key): keep the earliest, longest match.
   found.sort((a, b) => a.start - b.start || b.end - a.end);
   const merged = [];
@@ -186,9 +225,9 @@ export function scanSecrets(text) {
   return out;
 }
 
-function replaceAll(text, replacer) {
+function replaceAll(text, replacer, options) {
   const t = String(text ?? "");
-  const spots = locate(t);
+  const spots = locate(t, options);
   if (!spots.length) return { text: t, count: 0, rules: [] };
   let out = "";
   let cursor = 0;
@@ -209,11 +248,11 @@ export function redactSecrets(text) {
  * request, so the same secret gets the same number. The Map holds values only while the request is being
  * built; callers must not keep it, log it or send it anywhere.
  */
-export function placeholderSecrets(text, state = new Map()) {
+export function placeholderSecrets(text, state = new Map(), options = undefined) {
   return replaceAll(text, (value, spot) => {
     if (!state.has(value)) state.set(value, `⟦REDACTED:${spot.rule}#${state.size + 1}⟧`);
     return state.get(value);
-  });
+  }, options);
 }
 
 /** True when text contains a placeholder (an AI copied one into code). */
@@ -244,7 +283,8 @@ export function redactHomePath(text, home = os.homedir()) {
  * homePath: false keeps paths exact (teaching.json stores real file paths to find your files again).
  */
 export function scrubText(text, { homePath = true } = {}) {
-  const hidden = redactSecrets(text).text;
+  // M1 Step 4: secrets written as plain words too (a question title in the daily log, an activity entry...).
+  const hidden = replaceAll(text, (_value, spot) => `[secret hidden: ${spot.label}]`, { prose: true }).text;
   return homePath ? redactHomePath(hidden) : hidden;
 }
 
@@ -272,8 +312,10 @@ export const PLACEHOLDER_RULE = "Privacy rule: text like ⟦REDACTED:groq-key#1�
 export function protectMessages(messages) {
   const state = new Map();
   const list = messages ?? [];
-  // Pass 1: find every secret value in the WHOLE request (code, question, terminal output...).
-  for (const m of list) if (typeof m?.content === "string") placeholderSecrets(m.content, state);
+  // Pass 1: find every secret value in the WHOLE request (code, question, terminal output...), including secrets
+  // written as plain words in its prose (M1 Step 4, decision B).
+  const prose = { prose: true };
+  for (const m of list) if (typeof m?.content === "string") placeholderSecrets(m.content, state, prose);
   // A value found in one place is hidden everywhere in the request, also where no pattern would catch it
   // (a password in your code, typed again in a plain sentence: found by the Step 2 flow test).
   // Only values of 6+ characters: a 1-letter URL password must not wipe out every "p" in the prompt.
@@ -287,7 +329,7 @@ export function protectMessages(messages) {
   // Pass 2: replace. The numbering from pass 1 is reused, so one secret keeps one placeholder.
   const out = list.map((m) => {
     if (typeof m?.content !== "string") return m; // e.g. a local-only screenshot message: images can't be redacted
-    let text = placeholderSecrets(m.content, state).text;
+    let text = placeholderSecrets(m.content, state, prose).text;
     for (const [value, placeholder] of everywhere) text = text.split(value).join(placeholder);
     return text !== m.content ? { ...m, content: text } : m;
   });

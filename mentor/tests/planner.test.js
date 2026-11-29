@@ -12,7 +12,7 @@ import { Mentor, loadConfig } from "../core.js";
 import { Teacher } from "../teaching.js";
 import { CoWorker } from "../cowork.js";
 import { Planner, planMarkdown } from "../planner.js";
-import { parseProjectPlan } from "../prompts.js";
+import { parseProjectPlan, planProblems, projectPlanMessages } from "../prompts.js";
 import { startFakeOllama } from "./helpers/fake-ollama.js";
 import { startFakeGroq, FAKE_KEY } from "./helpers/fake-groq.js";
 import { waitFor } from "./helpers/mentor-setup.js";
@@ -226,4 +226,72 @@ test("a too-short idea is refused with an example", async (t) => {
   const result = planner.plan("api");
   assert.equal(result.ok, false);
   assert.match(result.error, /like: a shopping API/);
+});
+
+// M1 Step 4 (decision A): the REAL weak plan gemma3:4b wrote in the Step 3 measurement (copied as it came).
+const WEAK_LOCAL_PLAN = `PROJECT: shopping-api
+SUMMARY: This API will allow users to browse products and place orders. It will be a simple backend for a small e-commerce application.
+STACK: nodejs, express, postgresql, dotenv
+QUESTIONS: none
+FILE TREE:
+\`\`\`text
+shopping-api/
+  folders/
+    api/
+      index.js
+      products.js
+      orders.js
+    db/
+      migrations/
+        01_create_products_table.js
+        02_create_orders_table.js
+\`\`\`
+DATABASE:
+\`\`\`sql
+-- no database
+\`\`\`
+ENDPOINTS:
+- GET /products: Returns a list of all products.
+- POST /orders: Creates a new order.
+STEPS:
+1.  **Set up the project structure** (api/index.js, db/migrations): This step creates the basic folder structure for our project.
+SAY: Let's start by setting up the basic folder structure for our shopping API.`;
+
+test("plan checks (decision A): the local model's weak plan gets clear warnings, found by code", () => {
+  const labels = planProblems(parseProjectPlan(WEAK_LOCAL_PLAN), "a shopping API with products and orders").map((p) => p.label);
+  assert.deepEqual(labels, [
+    "⚠ The plan has only 1 step; a good plan has 4 to 8. Press 🏗 Plan again, or add steps yourself.",
+    "⚠ The stack says PostgreSQL, but the plan has no CREATE TABLE. Press 🏗 Plan again (or write the schema in the database step).",
+    "⚠ Migrations should be plain .sql files, not 01_create_products_table.js, 02_create_orders_table.js.",
+    "⚠ Step 1 doesn't say which files it creates (🏗 Build this step needs them).",
+  ]);
+});
+
+test("the parser reads steps even when the model writes extra words in the header ('STEPS (4 numbered steps):')", () => {
+  const plan = parseProjectPlan(PLAN_ANSWER.replace("STEPS:", "STEPS (4 numbered steps):"));
+  assert.equal(plan.steps.length, 3, "found in the M1 Step 4 measurement: the old parser found 0 steps here");
+  assert.equal(plan.endpoints.length, 2, "and the endpoints still end where the steps begin");
+});
+
+test("plan checks: a good plan gets no warnings; a missing endpoint list or file tree is named", () => {
+  const good = parseProjectPlan(PLAN_ANSWER.replace("SAY:", "4. Orders table (files: db/migrations/002_create_orders.sql): orders with a foreign key\nSAY:"));
+  assert.deepEqual(planProblems(good, "a shopping API"), []);
+  assert.match(planProblems(parseProjectPlan(PLAN_ANSWER), "a shopping API")[0].label, /only 3 steps/, "the planner tests' 3-step plan: one warning");
+  const noEndpoints = { ...good, endpoints: [], paths: [] };
+  const labels = planProblems(noEndpoints, "a REST API for notes").map((p) => p.label);
+  assert.equal(labels.length, 2);
+  assert.ok(labels[0].startsWith("⚠ You asked for an API, but the plan lists no endpoints"), labels[0]);
+  assert.ok(labels[1].startsWith("⚠ The file tree is missing"), labels[1]);
+  assert.equal(planProblems({ ...good, stack: "Node.js, SQLite" }, "a notes app").length, 0, "SQLite isn't PostgreSQL: no tables warning about PostgreSQL");
+});
+
+test("the plan prompt now spells out what gemma3:4b got wrong (4–8 steps, tables for PostgreSQL, .sql migrations, files per step)", () => {
+  const text = projectPlanMessages({ goal: "a shop API", ctx: { level: "beginner", senior: false, characterName: "Kiritan", voiceLanguage: "english" } }).map((m) => m.content).join("\n");
+  assert.match(text, /\nSTEPS:\n/, "the header stays exactly 'STEPS:' (a longer one was copied back with extra words)");
+  assert.match(text, /\(4 to 8 numbered steps in total, one per line\)/);
+  assert.doesNotMatch(text, /-- no database" if none/, "the template no longer offers '-- no database' (gemma copied it 3 times out of 3)");
+  assert.match(text, /PostgreSQL, the DATABASE part MUST contain a CREATE TABLE statement for every table/);
+  assert.doesNotMatch(text, /-- no database/, "no '-- no database' text anywhere to copy (gemma copied it from the rule itself too)");
+  assert.match(text, /plain SQL files: db\/migrations\/001_create_products\.sql \(never \.js\)/);
+  assert.match(text, /Every step names the files it creates or changes/);
 });

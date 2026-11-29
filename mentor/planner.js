@@ -78,8 +78,9 @@ export class Planner {
           : { ok: false, label: `⚠ The database schema has an error${result.line ? ` on line ${result.line}` : ""}: ${result.error}. Press 🏗 Plan again, or fix it in step 2.` });
       }
     }
-    if (plan.steps.length < 2) checks.push({ ok: false, label: "⚠ The plan has fewer than 2 steps. Press 🏗 Plan again." });
-    if (!plan.paths.length) checks.push({ ok: false, label: "⚠ The file tree is missing. Press 🏗 Plan again." });
+    // M1 Step 4 (decision A): deterministic checks of the local model's plan (steps, tables, migrations, endpoints,
+    // files per step, the file tree). Warnings only: you decide.
+    checks.push(...prompts.planProblems(plan, goal));
     if (signal?.aborted) throw Object.assign(new Error("Cancelled"), { name: "AbortError" });
 
     const prose = [`SUMMARY: ${plan.summary || goal}`, ...checks.map((c) => `CHECK: ${c.label}`), plan.say ? `SAY: ${plan.say}` : ""].filter(Boolean).join("\n\n");

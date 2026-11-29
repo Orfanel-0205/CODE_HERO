@@ -153,3 +153,34 @@ With strict mode these run on the laptop. Measured with Kiritan's own prompt bui
 | Build step 2 (on the planner tests' known-good plan) | 5.6 s | 1,467 | yes | no | Parsed: `src/db.js`, package `pg`, a run line (code content not judged). |
 
 **Conclusion:** the context size is not a problem at these sizes (the largest prompt used 1,467 of 8,192 tokens; nothing was cut or silently dropped). **Quality is the real cost of strict mode:** plans from gemma3:4b are weak and fixes need careful review. Kiritan's checks still run (syntax checks, sandboxed lesson runs, `guards.js`), but a weak answer that compiles still gets through those checks. Not changed in Step 3 (it's a decision for the learner, listed in the report).
+
+## Step 4 (2026-11-29): reliability, the preview rule, decisions A and B
+
+| Layer | Result |
+|---|---|
+| Unit total | **333 tests: 332 pass, 0 fail, 1 skipped** = 307 + 17 in `reliability.test.js` + 4 in `privacy.test.js` + 1 in `secrets-flow.test.js` + 4 in `planner.test.js` (with the network guard; injected clocks and schedulers, nothing really waits) |
+| Window: stop / teach / smoke / voice / cloud / code / build / audit / sandbox / layout | **14 / 19 / 11 / 26 (+1 timing line) / 15 / 28 / 22 / 13 / 10 / 15 ✔**, all exit 0 |
+| **Window total** | **10 suites, 173 checks, all pass** in one pass (unchanged: Step 4 added no window checks) |
+| Real VS Code | **8 ✔**, exit 0 |
+| Real database | **8 tests: 8 pass**; the password never appeared in the raw output |
+
+Notes:
+- **One full baseline run**, as the learner asked; focused test files during development. One SHA-256 over `core.js`, `cloud.js`, `privacy.js`, `prompts.js`, `planner.js`, `providers/*.js` and the `app/` files was the same before and after the window pass; the learner's window-settings fingerprint was unchanged (`0f8de15f…`).
+- **Changed check:** in `openai-compatible.test.js`, HTTP 402 now maps to `payment-required` (was `bad-request`, explicitly marked "M1 Step 4 adds the cost guard" in Step 1), in the Groq table and the generic table.
+- **Mutation checks:** without the "a piece arrived" line in `askCloud`, the no-retry-after-first-word test failed (3 requests instead of 1); with the plain-words step switched off in `privacy.js`, the new secrets-flow test failed. Both files were restored byte for byte (same SHA-256).
+- **Probe:** every kind of Kiritan prompt (review, ask, explain, terminal, code, commit, guided, problem, plan, general) built with tricky-but-harmless code (`const token = req.headers.authorization;`, `key: 'products-list-v2'`, ...) is unchanged by the plain-words detector; the same text as prose is caught (the control). Now a unit test.
+- Screenshot looked at: `e2e-cloud-destination.png` (unchanged look; the renderer change is logic only).
+
+### Step 4: the plan prompt on gemma3:4b (decision A, measured, local Ollama, 3 runs per version)
+Goal "a shopping API with products and orders". The deterministic `planProblems` warnings count what's still wrong.
+
+| Prompt version | Steps | Tables | Endpoints | `.sql` migrations | Warnings |
+|---|---|---|---|---|---|
+| Before Step 4 (Step 3 measurement, 2 runs) | 1, 1 | 0, 0 | 2, 2 | 0 (`.js`) | (no checks yet) |
+| Step 4 v1: longer STEPS header + "-- no database" option still in the template | 7, **0**, **0** | 0, 0, 0 | 5, 2, 2 | 2, 2, 2 | 1, 2, 2 |
+| v2: header back to "STEPS:", parser tolerant, the option removed from the template but still in a rule | 0, 8, 8 | 0, 0, 0 | 4, 4, 2 | 2, 2, 2 | 2, 1, 1 |
+| **v3 (shipped): no "no database" wording anywhere** | **8, 8, 8** | **2, 2, 2** | **4, 4, 4** | **2, 2, 2** | **0, 0, 1** |
+
+- v1's "0 steps" were a parser problem caused by my header change: the model wrote 4 good steps under "STEPS (4 numbered steps):". v2's "0 steps" (run 1) was the model leaving STEPS out entirely.
+- The one v3 warning: "Steps 4, 5 don't say which files they create", which the deterministic check caught.
+- These are 3 runs per version, not a benchmark. The checks stay as a safety net either way.

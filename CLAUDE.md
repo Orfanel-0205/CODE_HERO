@@ -161,6 +161,15 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
     - Tests that need Groq must ask general questions. Code tasks in tests get their answers from the fake **Ollama**, and many tests check that Groq got nothing.
     - **gemma3:4b measured:** context fits, but plans are weak and fixes need review (`m1-baseline.md`).
     - **Pre-existing M0 limit:** a password typed as plain words in a NORMAL question reaches the local model and the daily log (never Groq). A follow-up is proposed.
+  - **Step 4 (done 2026-11-29):**
+    - `providers/reliability.js`: retries for network, 5xx and short 429s only, at most 2, never after the first streamed piece, Stop wins.
+    - `providers/health.js`: a bad key or 402 switches the provider off; a rate limit pauses it; an outage opens the circuit (60 s doubling to 10 min); proactive limits from headers; a `HealthMonitor` uses free endpoints and runs only while something is down.
+    - 402 → Groq off for the session, plus an audited `provider.disabled`.
+    - Ollama timeouts: first token 240 s, idle 90 s.
+    - Tests inject `deps.healthSchedule` and `deps.sleep` (nothing really waits).
+  - **The preview rule (the learner's):** the window sends `allowCloud` = what it showed. If 💻 was shown, the question never goes to the cloud (`kept-local-as-shown`); if ☁ was shown, falling back to Ollama is allowed.
+  - **Decision B:** `privacy.js` detects secrets written as plain words in the PROSE of every AI request and in all saved text, outside `<<< >>>` and code blocks. Code expressions are excluded. `scanSecrets` (the commit scanner) and `redactSecrets` don't use it. The plain-words matches are added last, so known formats keep their labels.
+  - **Decision A:** `prompts.planProblems()` adds deterministic plan warnings. **Never put "no database" wording in the plan prompt** (gemma3:4b copied it 6 out of 6 times). Keep the header exactly "STEPS:".
   - **The test network guard:** `npm test` loads `tests/helpers/network-guard.mjs` through `--import`.
     - A connection to a non-local address fails the test, even when the code swallows the error. "Local" means loopback plus this machine's own addresses (the bridge test needs that).
     - Running a single file needs `node --test --import ./tests/helpers/network-guard.mjs tests/x.test.js`.

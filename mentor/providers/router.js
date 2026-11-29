@@ -22,13 +22,16 @@ export { LOCAL_ONLY_KINDS, hasImages };
  */
 export function chooseRoute({
   kind, messages = [], optIn = false, cloud = null, cloudPrivacy = "unknown", cloudReady = false, cloudOff = false,
-  local = "ollama", allowMayTrain = false,
+  local = "ollama", allowMayTrain = false, allowCloud = true,
 } = {}) {
   const policy = classifyRequest({ kind, messages, optIn });
   const facts = { dataClass: policy.dataClass, why: policy.why, optIn: optIn === true };
   const stayLocal = (reason) => ({ cloud: false, reason, provider: local, privacy: "local", ...facts });
   if (policy.dataClass === "screen") return stayLocal(policy.why === "images" ? "images-stay-local" : "screen-text-stays-local");
   if (policy.dataClass !== "general") return stayLocal("private-code-stays-local");
+  // M1 Step 4 (the learner's rule): the window showed 💻 for this question, so it stays local even if the cloud
+  // became available in the meantime. Never less private than what was shown.
+  if (allowCloud !== true) return stayLocal("kept-local-as-shown");
   if (!cloud) return stayLocal("no-key");
   if (!mayReceive("general", cloudPrivacy, { allowMayTrain })) return stayLocal("provider-not-allowed");
   if (!cloudReady) return stayLocal(cloudOff ? "cloud-off" : "cloud-paused");
@@ -71,6 +74,7 @@ export function describeDestination(route, { cloudLabel = "the cloud provider", 
       "images-stay-local": "images never leave",
       "private-code-stays-local": WHY_TEXT[route.why] ?? "it can't be shown to be a general question",
       "no-key": `no cloud provider is set up`,
+      "kept-local-as-shown": "that's where the line said it would go when you sent it",
       "provider-not-allowed": `${cloudLabel}'s data policy isn't allowed for questions`,
       "cloud-off": `${cloudLabel} is switched off`,
       "cloud-paused": `${cloudLabel} is paused right now (free limit or outage)`,

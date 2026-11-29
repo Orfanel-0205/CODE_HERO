@@ -101,7 +101,7 @@ test("Groq: every HTTP failure becomes a CloudError with the same reason as befo
   const cases = [
     [{ status: 401 }, "auth"],
     [{ status: 403 }, "auth"],
-    [{ status: 402 }, "bad-request"], // today: no special case (M1 Step 4 adds the cost guard)
+    [{ status: 402 }, "payment-required"], // M1 Step 4: the cost guard (was "bad-request" before Step 4)
     [{ status: 413 }, "too-large"],
     [{ status: 400, message: "Request too large for model" }, "too-large"],
     [{ status: 400, message: "Please reduce your message size" }, "too-large"],
@@ -200,6 +200,7 @@ test("Groq: the window's short explanations are word-for-word the same", () => {
   assert.equal(say("timeout"), "Groq took too long to answer");
   assert.equal(say("server"), "Groq had a problem on its side");
   assert.equal(say("bad-request"), "Groq refused the request (m)");
+  assert.equal(say("payment-required"), "Groq asked for payment (HTTP 402) and Kiritan never pays: Groq is switched off", "M1 Step 4");
 });
 
 // ---------------- Part 2: the generic adapter (any OpenAI-compatible provider) ----------------
@@ -242,7 +243,7 @@ test("generic: the key goes only in the Authorization header, never in the addre
 });
 
 test("generic: failures carry the provider's id and use its own name in the window's words", async () => {
-  for (const [fail, reason] of [[{ status: 401 }, "auth"], [{ status: 402 }, "bad-request"], [{ status: 429, retryAfter: "12" }, "rate-limit"], [{ status: 502 }, "server"]]) {
+  for (const [fail, reason] of [[{ status: 401 }, "auth"], [{ status: 402 }, "payment-required"], [{ status: 429, retryAfter: "12" }, "rate-limit"], [{ status: 502 }, "server"]]) {
     resetOther();
     other.fail = fail;
     await assert.rejects(exampleClient().chat({ model: "m", messages: [] }), (err) => {

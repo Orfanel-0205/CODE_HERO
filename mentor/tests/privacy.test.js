@@ -9,7 +9,9 @@ import {
   scanSecrets, redactSecrets, placeholderSecrets, containsPlaceholder, registerKnownSecrets, clearKnownSecrets,
   isSecretFileName, redactHomePath, isPlaceholderValue,
   forgetKnownSecrets, knownSecretsFromEnv, protectMessages, PLACEHOLDER_RULE, moveSecretsToEnv, scrubText, scrubDeep, toEnvName, withArticle,
+  proseSecretValues,
 } from "../privacy.js";
+import * as prompts from "../prompts.js";
 
 // Fake credentials, assembled from pieces. Never real, never stored as one literal.
 const rnd = (n, chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789") => Array.from({ length: n }, (_, i) => chars[(i * 7 + 3) % chars.length]).join("");
@@ -303,4 +305,67 @@ test("saving to disk: scrubText hides secrets and the home folder; homePath:fals
   assert.ok(!saved.hints[0].includes(F.github));
   assert.equal(saved.level, 2);
   assert.equal(saved.nothing, null);
+});
+
+// ---------- M1 Step 4 (decision B): secrets written as plain words, in EVERY request and in saved text ----------
+
+const CTX = { level: "beginner", stage: 1, senior: false, characterName: "Kiritan", voiceLanguage: "english" };
+// Lines that LOOK like "secret word + value" but are code, not secrets.
+const TRICKY_CODE = [
+  "const token = req.headers.authorization;",
+  "const cache = { key: 'products-list-v2', ttl: 60 };",
+  "const pin = getPin(user);",
+  "user.password = hashed_value_2;",
+  "const apiKey = process.env.GROQ_API_KEY;",
+  "// the token is refreshed every 15min",
+  "console.log('Error: token expired_123');",
+].join("\n");
+
+test("plain words: a password typed in a NORMAL question is a placeholder for the AI, hidden in the job's title, and hidden on disk", () => {
+  const question = "my password is Bear2027z, why can't I log in?";
+  const out = protectMessages(prompts.askMessages({ question, fileLabel: "src/login.js", numberedCode: "1 | login(user);", ctx: CTX }));
+  const sent = JSON.stringify(out.messages);
+  assert.ok(!sent.includes("Bear2027z"), "the local model never receives it (before Step 4 it did)");
+  assert.match(sent, /⟦REDACTED:prose-secret#1⟧/);
+  assert.equal(out.hidden, 1);
+  assert.equal(out.mask(`You asked: ${question}`), "You asked: my password is ⟦REDACTED:prose-secret#1⟧, why can't I log in?", "the job's title (log entry) too");
+  assert.equal(scrubText(`You asked: ${question}`), "You asked: my password is [secret hidden: secret written in words], why can't I log in?", "and anything else written to disk");
+  assert.deepEqual(proseSecretValues("the api key: abc123xyz789 and token t0k3n-value!"), ["abc123xyz789", "t0k3n-value"]);
+});
+
+test("plain words: the same value inside the attached code is hidden too (one placeholder everywhere in the request)", () => {
+  const out = protectMessages(prompts.askMessages({ question: "my password is Bear2027z, is that ok?", fileLabel: "db.js", numberedCode: '1 | const pw = "Bear2027z";', ctx: CTX }));
+  const sent = JSON.stringify(out.messages);
+  assert.ok(!sent.includes("Bear2027z"));
+  assert.equal(sent.match(/⟦REDACTED:[a-z-]+#1⟧/g).length >= 2, true, "both places, one placeholder");
+});
+
+test("plain words leave CODE alone in every kind of Kiritan prompt (attachments and code blocks aren't prose)", () => {
+  const numbered = TRICKY_CODE.split("\n").map((l, i) => `${i + 1} | ${l}`).join("\n");
+  const cases = {
+    review: prompts.reviewMessages({ fileLabel: "src/a.js", codeLanguage: "JavaScript", numberedCode: numbered, lessonText: "", evidenceText: "Syntax OK", ctx: CTX }),
+    ask: prompts.askMessages({ question: "why is this slow?", fileLabel: "src/a.js", numberedCode: numbered, evidenceText: "Syntax OK", selection: { text: TRICKY_CODE, startLine: 1, endLine: 7 }, ctx: CTX }),
+    explain: prompts.explainCodeMessages({ name: "token", numberedCode: numbered, fileLabel: "src/a.js", ctx: CTX }),
+    terminal: prompts.terminalExplainMessages({ commandLine: "node a.js", exitCode: 1, output: TRICKY_CODE, errorText: "Error: token expired_123", fileLabel: "src/a.js", numberedCode: numbered, ctx: CTX }),
+    code: prompts.codeTaskMessages({ kind: "fix", fileLabel: "src/a.js", code: TRICKY_CODE, problems: "line 1: something", ctx: CTX }),
+    commit: prompts.commitMessageMessages({ branch: "main", stat: " src/a.js | 7 +++", diff: TRICKY_CODE.split("\n").map((l) => `+${l}`).join("\n"), recent: ["feat: x"], ctx: CTX }),
+    guided: prompts.guidedSessionMessages({ goal: "make it faster", fileLabel: "src/a.js", numberedCode: numbered, ctx: CTX }),
+    plan: prompts.projectPlanMessages({ goal: "a shop API", ctx: CTX }),
+    general: prompts.generalQuestionMessages({ question: "what is a loop?", ctx: CTX }),
+  };
+  for (const [name, messages] of Object.entries(cases)) {
+    const out = protectMessages(messages);
+    assert.equal(out.hidden, 0, `${name}: nothing hidden`);
+    assert.deepEqual(out.messages, messages, `${name}: the request is unchanged`);
+  }
+  // The control: the same lines written as PLAIN PROSE are caught (so the check above isn't passing by accident).
+  assert.deepEqual(proseSecretValues(TRICKY_CODE.replace(/\n/g, " ")), ["products-list-v2", "hashed_value_2", "expired_123"]);
+});
+
+test("plain words: code expressions and placeholders aren't secrets; the commit scanner and redactSecrets are unchanged", () => {
+  assert.deepEqual(proseSecretValues("my token is req.headers.authorization and the key is process.env.API_KEY"), []);
+  assert.deepEqual(proseSecretValues("the token is getToken(user) and the password is your-password-here"), []);
+  assert.deepEqual(proseSecretValues("How do I store a password safely? What is an API key? Use a password manager."), []);
+  assert.deepEqual(scanSecrets("my password is Bear2027z"), [], "the commit scanner doesn't use the plain-words check (docs and tests contain such examples)");
+  assert.equal(redactSecrets("my password is Bear2027z").count, 0, "nor does redactSecrets (provider error text, Git diffs)");
 });

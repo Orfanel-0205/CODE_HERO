@@ -156,6 +156,22 @@ test("a pasted secret in a question: the LOCAL request gets placeholders; marked
   assert.match(files, /"type":"route\.blocked-by-privacy"[^\n]*"why":"secret"/, "the audit log says a general question was kept local because of a secret (a label, never the value)");
 });
 
+// M1 Step 4 (decision B): the gap found in Step 3. A password typed as plain words in a NORMAL question, when the
+// attached file does NOT contain the same value: before, it reached the local model and the daily log as plain text.
+test("a password typed as plain words in a NORMAL question: a placeholder for the LOCAL model too, and nothing on disk", async (t) => {
+  const { mentor, write, saved, chatBodies } = await setup(t);
+  write("projects/shop/login.js", 'function login(user) {\n  return check(user);\n}\n');
+  const typed = ["Wolf", "2028", "q!"].join(""); // built at runtime, like every fake secret here
+  await mentor.ask(`my password is ${typed} and login fails, why?`);
+  const sent = chatBodies(ollama);
+  assert.ok(sent.length > 0, "the local model answered");
+  assert.ok(!sent.includes(typed), "the local model never received the typed password");
+  assert.match(sent, /⟦REDACTED:prose-secret#1⟧/);
+  assert.equal(chatBodies(groq), "", "and Groq received nothing (a normal question stays local)");
+  const files = await saved();
+  assert.ok(!files.includes(typed), "not in the daily log, activity, audit log or any other saved file");
+});
+
 test("a provider error that echoes a secret: hidden in the window, the fallback note and the logs", async (t) => {
   const { mentor, events, saved } = await setup(t);
   groq.fail = { status: 400, message: `Invalid value near '${F.openai}' and ${FAKE_KEY}` };

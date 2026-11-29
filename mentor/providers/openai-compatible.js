@@ -143,6 +143,8 @@ export function createOpenAICompatible({
     message = hide(message).slice(0, 300);
     const retryAfter = parseDuration(res.headers.get("retry-after"));
     if (res.status === 401 || res.status === 403) return fail(message, { reason: "auth", status: res.status });
+    // M1 Step 4: the provider wants payment. Never retried; the caller switches the provider off ($0 budget).
+    if (res.status === 402) return fail(message, { reason: "payment-required", status: 402 });
     if (res.status === 429) return fail(message, { reason: "rate-limit", status: 429, retryAfterSeconds: retryAfter });
     if (res.status === 413 || /request too large|reduce your message size/i.test(message)) return fail(message, { reason: "too-large", status: res.status });
     if (res.status >= 500) return fail(message, { reason: "server", status: res.status });

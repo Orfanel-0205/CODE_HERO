@@ -16,7 +16,7 @@
 // (M0's patterns, plus the exact values in mentor/.env), email addresses, Kiritan's own attachment blocks, unexpected
 // request shapes, and requests too long to check safely.
 
-import { scanSecrets } from "../privacy.js";
+import { scanSecrets, proseSecretValues } from "../privacy.js";
 import { looksLikeCode } from "../analysis.js";
 
 /** Screen text and screenshots never leave the laptop. Fixed in code, not a setting. */
@@ -72,21 +72,9 @@ const PATHS = [
 ];
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
 
-// A secret written as plain words ("my password is Bear2027z", "api key abc123xyz"). M0's patterns need code-like
-// syntax (password = "..."), so a question typed in prose wasn't caught (found in M1 Step 3). A secret word followed
-// by a value-like word (6+ characters with a digit or symbol) counts; "how do I store a password safely?" has no such
-// value, so it stays a question.
-const PROSE_SECRET = /\b(?:passwords?|passwd|pwd|passcodes?|passphrases?|pins?|tokens?|keys?|api[ _-]?keys?|secrets?|access[ _-]?keys?|private[ _-]?keys?)\b(?:\s*[:=]\s*|\s+(?:is|was|of)\s+|\s+)["'`]?([^\s"'`]{6,})/gi;
-
-/** The values of secrets written as plain words in a text (see PROSE_SECRET). */
-export function proseSecrets(text) {
-  const values = [];
-  for (const match of String(text ?? "").matchAll(PROSE_SECRET)) {
-    const value = match[1].replace(/[.,;!?)\]]+$/, "");
-    if (value.length >= 6 && /[\d\W_]/.test(value)) values.push(value);
-  }
-  return values;
-}
+// A secret written as plain words ("my password is Bear2027z", "api key abc123xyz"): found in M1 Step 3, and since
+// Step 4 detected by privacy.js for EVERY request and log (decision B). The general check uses the same detector.
+export const proseSecrets = proseSecretValues;
 
 // Code signals. ONE signal is still a question ("what's the difference between == and ===?", "what does map() do?",
 // "what is the <div> tag?"). Code is: two different signals on one line ("let x = 5", "arr.map(x => x * 2)"),

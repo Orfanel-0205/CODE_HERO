@@ -559,6 +559,9 @@ export function parseCodeProposal(answer, defaultPath) {
 
 // ---------- Phase 4.6: the project planner and build steps ----------
 
+// M1 Step 4 (decision A), measured on gemma3:4b: the prompt contains NO "no database" wording anywhere (the model
+// copied it 6 times out of 6, even from a rule saying when to use it), and the steps header is exactly "STEPS:"
+// (a longer header was copied back with extra words). See docs/m1-baseline.md.
 export function projectPlanMessages({ goal, existingTree = "", ctx }) {
   const existing = existingTree ? `This project already exists. Its files:\n${existingTree}\nPlan the work INSIDE it (keep what's there).\n\n` : "";
   return [
@@ -568,6 +571,9 @@ export function projectPlanMessages({ goal, existingTree = "", ctx }) {
 - You are planning a software project like a senior engineer, for a beginner who will build it step by step with you.
 - Prefer a simple, standard, professional stack. For web APIs and backends: Node.js + Express + PostgreSQL (the "pg" package, plain SQL migrations, no ORM) + dotenv. Only choose something else if the goal clearly needs it.
 - Keep it small: the smallest project that does the job well. 4 to 8 steps, each one testable on its own.
+- If the stack uses PostgreSQL, the DATABASE part MUST contain a CREATE TABLE statement for every table the project needs.
+- Migrations are plain SQL files: db/migrations/001_create_products.sql (never .js).
+- Every step names the files it creates or changes: (files: a, b).
 - Secrets (database passwords) go in .env, with a .env.example placeholder. Never in code.`,
     },
     {
@@ -587,15 +593,40 @@ project-name/
 \`\`\`
 DATABASE:
 \`\`\`sql
-the complete PostgreSQL schema: CREATE TABLE statements with primary keys, foreign keys, NOT NULL and CHECK constraints (or "-- no database" if none is needed)
+the complete PostgreSQL schema: CREATE TABLE statements with primary keys, foreign keys, NOT NULL and CHECK constraints
 \`\`\`
 ENDPOINTS:
 - METHOD /path: what it does (or "none")
 STEPS:
 1. Step title (files: file1, file2): what gets built and how to test it
+2. Step title (files: file3): what gets built and how to test it
+(4 to 8 numbered steps in total, one per line)
 ${sayRule(ctx.voiceLanguage)}`,
     },
   ];
+}
+
+/**
+ * M1 Step 4 (the learner's decision A): deterministic checks of a plan from the LOCAL model (gemma3:4b once wrote a
+ * 1-step plan with "-- no database" for a PostgreSQL stack and .js migrations). Code checks, the AI doesn't.
+ * Returns [{ ok: false, label }] warnings (empty = no problem found). They never block "Start building".
+ */
+export function planProblems(plan, goal = "") {
+  const problems = [];
+  const warn = (label) => problems.push({ ok: false, label: `⚠ ${label}` });
+  const n = plan.steps.length;
+  if (n < 4) warn(`The plan has only ${n} step${n === 1 ? "" : "s"}; a good plan has 4 to 8. Press 🏗 Plan again, or add steps yourself.`);
+  else if (n > 8) warn(`The plan has ${n} steps; 4 to 8 are easier to build and test one at a time.`);
+  if (/postgres|\bpg\b/i.test(plan.stack) && !/create\s+table/i.test(plan.sql)) {
+    warn("The stack says PostgreSQL, but the plan has no CREATE TABLE. Press 🏗 Plan again (or write the schema in the database step).");
+  }
+  const badMigrations = plan.paths.filter((p) => /(^|\/)migrations\//i.test(p) && !/\.sql$/i.test(p));
+  if (badMigrations.length) warn(`Migrations should be plain .sql files, not ${badMigrations.map((p) => p.split("/").pop()).join(", ")}.`);
+  if (/\b(api|backend|server|endpoints?)\b/i.test(goal) && !plan.endpoints.length) warn("You asked for an API, but the plan lists no endpoints.");
+  const noFiles = plan.steps.map((s, i) => (s.files.length ? null : i + 1)).filter(Boolean);
+  if (noFiles.length) warn(`Step${noFiles.length > 1 ? "s" : ""} ${noFiles.join(", ")} ${noFiles.length > 1 ? "don't" : "doesn't"} say which files ${noFiles.length > 1 ? "they create" : "it creates"} (🏗 Build this step needs them).`);
+  if (!plan.paths.length) warn("The file tree is missing. Press 🏗 Plan again.");
+  return problems;
 }
 
 /** Reads a plan answer into { name, summary, stack, questions, tree, paths, sql, endpoints, steps, say }. */
@@ -605,10 +636,11 @@ export function parseProjectPlan(answer) {
   const block = (name) => text.match(new RegExp(`${name}[\\s*_]*:[\\s*_]*\\n+\`\`\`[a-z]*\\n([\\s\\S]*?)\`\`\``, "i"))?.[1] ?? "";
   const tree = block("FILE TREE").replace(/\s+$/, "");
   const sql = block("DATABASE").trim();
-  const endpointsText = text.match(/ENDPOINTS[\s*_]*:[\s*_]*\n([\s\S]*?)(?=\n[\s>*_]*STEPS[\s*_]*:|$)/i)?.[1] ?? "";
+  // "STEPS:" or "STEPS (4 numbered steps):": a small model sometimes copies extra words into the header (M1 Step 4).
+  const endpointsText = text.match(/ENDPOINTS[\s*_]*:[\s*_]*\n([\s\S]*?)(?=\n[\s>*_]*STEPS[^:\n]*:|$)/i)?.[1] ?? "";
   const endpoints = endpointsText.split("\n").map((l) => l.match(/^\s*[-*•]\s*`?(GET|POST|PUT|PATCH|DELETE)\s+(\S+?)`?\s*[:–—-]\s*(.+)$/i)).filter(Boolean)
     .map((m) => ({ method: m[1].toUpperCase(), path: m[2], text: m[3].trim() }));
-  const stepsText = text.match(/STEPS[\s*_]*:[\s*_]*\n([\s\S]*?)(?=\n[\s>*_]*SAY[\s*_]*:|$)/i)?.[1] ?? "";
+  const stepsText = text.match(/STEPS[^:\n]*:[\s*_]*\n([\s\S]*?)(?=\n[\s>*_]*SAY[\s*_]*:|$)/i)?.[1] ?? "";
   const steps = stepsText.split("\n").map((l) => l.match(/^\s*(\d+)[.)]\s+(.+)$/)).filter(Boolean).map((m) => {
     const line = m[2].replace(/\*\*/g, "").trim();
     const files = (line.match(/\(files?:\s*([^)]+)\)/i)?.[1] ?? "").split(",").map((f) => f.trim()).filter(Boolean);
