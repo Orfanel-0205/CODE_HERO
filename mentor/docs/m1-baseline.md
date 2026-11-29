@@ -171,6 +171,16 @@ Notes:
 - **Probe:** every kind of Kiritan prompt (review, ask, explain, terminal, code, commit, guided, problem, plan, general) built with tricky-but-harmless code (`const token = req.headers.authorization;`, `key: 'products-list-v2'`, ...) is unchanged by the plain-words detector; the same text as prose is caught (the control). Now a unit test.
 - Screenshot looked at: `e2e-cloud-destination.png` (unchanged look; the renderer change is logic only).
 
+### Step 4: after the learner's final checks (the committed state)
+| Layer | Result |
+|---|---|
+| Unit total | **336 tests: 335 pass, 0 fail, 1 skipped** = 333 + 3 (check 1 unit test, check 1 and check 3 core tests); the secrets-flow Code-with-me test now also reads the undo copy and every saved file after Accept |
+| Window | **10 suites, 173 checks, all pass** in one pass (14 / 19 / 11 / 26 +1 timing / 15 / 28 / 22 / 13 / 10 / 15) |
+| Real VS Code / real database | **8 ✔ / 8 of 8** (the password never appeared) |
+
+- The new tests were run against the code from before the fixes: check 1 failed (6 chat requests instead of 4), check 3 failed (the waiting health check wasn't cancelled), and the undo-copy assertion failed (the key was in `logs/undo/`). All pass with the fixes.
+- The code hash (now including `cowork.js`) was the same before and after the window pass; the learner's fingerprint was unchanged.
+
 ### Step 4: the plan prompt on gemma3:4b (decision A, measured, local Ollama, 3 runs per version)
 Goal "a shopping API with products and orders". The deterministic `planProblems` warnings count what's still wrong.
 

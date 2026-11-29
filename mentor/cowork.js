@@ -644,7 +644,9 @@ export class CoWorker {
     const backupDir = path.join(this.mentor.logDir, "undo", String(p.id));
     fs.mkdirSync(backupDir, { recursive: true });
     p.files.forEach((f, index) => {
-      if (f.before !== null) fs.writeFileSync(path.join(backupDir, `${index}.txt`), f.before, "utf8"); // a copy, just in case
+      // A copy, just in case (Undo itself restores from memory). M1 Step 4 check 2: secrets are hidden BEFORE it's
+      // written, like every other file under logs/: the original may be the file with a hard-coded key.
+      if (f.before !== null) fs.writeFileSync(path.join(backupDir, `${index}.txt`), redactSecrets(f.before).text, "utf8");
     });
     for (const f of p.files) {
       fs.mkdirSync(path.dirname(f.path), { recursive: true });

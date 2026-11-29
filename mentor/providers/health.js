@@ -7,8 +7,10 @@
 //   payment-required   switched off: HTTP 402. Kiritan never pays (until a restart)
 //   rate-limit         paused until the provider's retry-after (at most 24 h)
 //   network / timeout / server   the CIRCUIT OPENS: paused 60 s, doubling on each new failure up to 10 min. When the
-//                      pause ends, the next request is the probe ("half-open"); a success closes the circuit. While
-//                      it's open, health checks on a FREE endpoint (the model list, no chat tokens) may close it early.
+//                      pause ends, the next request is a single-attempt probe ("half-open"); only a working CHAT
+//                      answer closes the circuit and resets the backoff. While it's open, a health check on a FREE
+//                      endpoint (the model list, no chat tokens) may end the pause early, but only once per failure
+//                      streak, and it never resets the backoff (healthCheckPassed).
 //   too-large / bad-request      only that one request
 
 export const HEALTH_DEFAULTS = {
@@ -17,7 +19,7 @@ export const HEALTH_DEFAULTS = {
 };
 
 export function newHealthState() {
-  return { pausedUntil: 0, pauseKind: null, disabledReason: null, limits: null, lastFallback: null, openCount: 0 };
+  return { pausedUntil: 0, pauseKind: null, disabledReason: null, limits: null, lastFallback: null, openCount: 0, earlyProbeUsed: false };
 }
 
 function pause(state, now, seconds, kind) {
@@ -49,13 +51,37 @@ export function recordFailure(state, err, { now = Date.now(), label = "The provi
   }
 }
 
-/** After a request (or a health check) worked: the circuit closes. A rate-limit pause is NOT lifted by this. */
+/**
+ * After a real CHAT answer worked: the circuit closes and the backoff starts over. (A health check never calls this.)
+ * A rate-limit pause is NOT lifted by this, and nothing here ever clears "switched off" (a bad key, HTTP 402).
+ */
 export function recordSuccess(state) {
   state.openCount = 0;
+  state.earlyProbeUsed = false;
   if (state.pauseKind === "circuit") {
     state.pausedUntil = 0;
     state.pauseKind = null;
   }
+}
+
+/**
+ * A FREE health check (the model list) worked while the circuit was open. That proves the provider is REACHABLE, not
+ * that chat works. So it may end the pause early only ONCE per failure streak (the next request is then a single
+ * probe); if that probe fails too, the full doubling pauses apply until a real chat answer works. It never resets
+ * the backoff (openCount) and never touches "switched off". Returns true if it ended the pause.
+ * (M1 Step 4 check 1, the learner: a passing /models check must not reset the backoff while chat keeps failing.)
+ */
+export function healthCheckPassed(state) {
+  if (state.disabledReason || state.pauseKind !== "circuit" || state.earlyProbeUsed) return false;
+  state.pausedUntil = 0;
+  state.pauseKind = null;
+  state.earlyProbeUsed = true;
+  return true;
+}
+
+/** Is the next request a probe after an outage? Then it gets ONE attempt (no retries). */
+export function isProbe(state) {
+  return state.openCount > 0;
 }
 
 /** Remembers the provider's limit headers, with the time they were read (their reset times count from then). */

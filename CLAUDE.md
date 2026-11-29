@@ -167,6 +167,10 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
     - 402 → Groq off for the session, plus an audited `provider.disabled`.
     - Ollama timeouts: first token 240 s, idle 90 s.
     - Tests inject `deps.healthSchedule` and `deps.sleep` (nothing really waits).
+  - **The learner's final Step 4 checks:**
+    - A passing `/models` check (`healthCheckPassed`) ends a circuit pause at most once per streak and never resets the backoff. The request after an outage is a single-attempt probe, and only a working chat answer resets the backoff.
+    - The undo copies in `logs/undo/` are written through `redactSecrets`. Undo restores from memory.
+    - After a 402, waiting health checks are cancelled, and `askAI` re-checks `cloudReady()` right before sending.
   - **The preview rule (the learner's):** the window sends `allowCloud` = what it showed. If 💻 was shown, the question never goes to the cloud (`kept-local-as-shown`); if ☁ was shown, falling back to Ollama is allowed.
   - **Decision B:** `privacy.js` detects secrets written as plain words in the PROSE of every AI request and in all saved text, outside `<<< >>>` and code blocks. Code expressions are excluded. `scanSecrets` (the commit scanner) and `redactSecrets` don't use it. The plain-words matches are added last, so known formats keep their labels.
   - **Decision A:** `prompts.planProblems()` adds deterministic plan warnings. **Never put "no database" wording in the plan prompt** (gemma3:4b copied it 6 out of 6 times). Keep the header exactly "STEPS:".

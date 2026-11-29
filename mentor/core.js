@@ -19,7 +19,7 @@ import { chooseRoute, describeDestination } from "./providers/router.js";
 import { classifyRequest, GENERAL_KIND } from "./providers/policy.js";
 import { describeProviderError } from "./providers/errors.js";
 import { withRetries } from "./providers/reliability.js";
-import { newHealthState, recordFailure, recordSuccess, recordLimits, limitProblem, HealthMonitor } from "./providers/health.js";
+import { newHealthState, recordFailure, recordSuccess, recordLimits, limitProblem, healthCheckPassed, isProbe, HealthMonitor } from "./providers/health.js";
 import { createSqlChecker, readDatabaseUrl, usesExamplePassword } from "./db.js";
 import * as prompts from "./prompts.js";
 import * as screen from "./screen.js";
@@ -472,6 +472,7 @@ export class Mentor extends EventEmitter {
       this.info(`☁ ${this.cloudState.disabledReason}`, "warn");
     }
     if (outcome === "circuit-open") this.startCloudHealthChecks();
+    if (outcome === "disabled") this.cloudMonitor?.stop(); // check 3: a waiting health check can't revive it
     this.recordCloudUsage({ fallback: true });
     this.emitState();
   }
@@ -506,12 +507,14 @@ export class Mentor extends EventEmitter {
         }
       },
       onHealthy: () => {
-        recordSuccess(this.cloudState);
-        this.info(`☁ ${this.cloud.label ?? "Groq"} can be reached again (checked with the free model list).`, "ok");
+        // Reachable is not "chat works": this ends the pause early at most once, and never resets the backoff.
+        if (!healthCheckPassed(this.cloudState)) return;
+        this.info(`☁ ${this.cloud.label ?? "Groq"} can be reached again (free model list); the next general question tries it once.`, "ok");
         this.emitState();
       },
     });
-    if (!this.cloudState.disabledReason) this.cloudMonitor.start();
+    // No checks once it's switched off, or once an early probe already failed (a check couldn't shorten the pause).
+    if (!this.cloudState.disabledReason && !this.cloudState.earlyProbeUsed) this.cloudMonitor.start();
   }
 
   /** When Ollama wasn't running at start: check its FREE model list until it is, then your code can be answered again. */
@@ -1756,6 +1759,11 @@ export class Mentor extends EventEmitter {
     // M1 Step 3 backstop: whatever route a caller passed in, nothing reaches the cloud unless THIS request, exactly as
     // it would be sent, still classifies as a checked general question the learner opted into, with no secret hidden
     // from it. Otherwise it's answered on this laptop, and that's recorded (labels only, never the content).
+    // M1 Step 4 check 3: whatever route was passed in, the cloud must be usable RIGHT NOW (not switched off by a 402
+    // or a bad key, not paused). Otherwise this request is answered locally.
+    if (route.cloud && !this.cloudReady()) {
+      route = { ...route, cloud: false, reason: this.cloudState.disabledReason ? "cloud-off" : "cloud-paused", provider: this.ollama.provider, privacy: "local" };
+    }
     if (route.cloud) {
       const recheck = classifyRequest({ kind, messages: original, optIn: route.optIn === true });
       const why = privacy.hidden > 0 ? "secret" : (recheck.dataClass === "general" ? null : recheck.why);
@@ -1870,7 +1878,9 @@ export class Mentor extends EventEmitter {
         onLimits: (limits) => recordLimits(this.cloudState, limits),
       });
     }, {
-      maxRetries: r.cloudRetries, baseMs: r.retryBaseMs, maxMs: r.retryMaxMs, shortWaitSeconds: r.shortRateLimitWaitSeconds, signal,
+      // The first request after an outage is a probe: one attempt only (check 1: no retry burst per probe).
+      maxRetries: isProbe(this.cloudState) ? 0 : r.cloudRetries,
+      baseMs: r.retryBaseMs, maxMs: r.retryMaxMs, shortWaitSeconds: r.shortRateLimitWaitSeconds, signal,
       sleep: this.retrySleep,
       onRetry: () => this.recordCloudUsage({ retry: true }),
     });

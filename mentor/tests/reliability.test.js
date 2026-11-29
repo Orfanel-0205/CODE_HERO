@@ -11,7 +11,8 @@ import path from "node:path";
 
 import { Mentor, loadConfig } from "../core.js";
 import { isRetryable, retryDelayMs, withRetries, abortableSleep } from "../providers/reliability.js";
-import { newHealthState, recordFailure, recordSuccess, recordLimits, limitProblem, HealthMonitor, HEALTH_DEFAULTS } from "../providers/health.js";
+import { newHealthState, recordFailure, recordSuccess, recordLimits, limitProblem, healthCheckPassed, isProbe, HealthMonitor, HEALTH_DEFAULTS } from "../providers/health.js";
+import { generalQuestionMessages } from "../prompts.js";
 import { CloudError } from "../providers/errors.js";
 import { createOllama } from "../providers/ollama.js";
 import { startFakeOllama } from "./helpers/fake-ollama.js";
@@ -103,6 +104,28 @@ test("after a failed request: switched off (key, 402), paused (rate limit), or t
   recordFailure(k, err("auth"), { label: "Groq" });
   assert.equal(k.disabledReason, "The Groq key isn't valid. Check mentor/.env, then restart Kiritan.", "the same words as before Step 4");
   assert.equal(recordFailure(newHealthState(), err("bad-request")), "none", "a bad request only affects itself");
+});
+
+test("check 1 (unit): a passing health check ends a circuit pause at most ONCE per streak and never resets the backoff", () => {
+  const s = newHealthState();
+  recordFailure(s, err("server"), { now: 0 });
+  assert.equal(isProbe(s), true, "after an outage the next request is a probe");
+  assert.equal(healthCheckPassed(s), true, "the first passing check ends the pause early");
+  assert.deepEqual([s.pausedUntil, s.openCount], [0, 1], "...but the backoff is kept");
+  recordFailure(s, err("server"), { now: 0 });
+  assert.equal(s.pausedUntil, 120_000, "the probe failed: doubled, not back to 60 s");
+  assert.equal(healthCheckPassed(s), false, "a second passing check can't shorten this streak again");
+  assert.equal(s.pausedUntil, 120_000);
+  recordSuccess(s);
+  assert.deepEqual([s.openCount, s.earlyProbeUsed, isProbe(s)], [0, false, false], "only a working chat answer resets it all");
+  const rate = newHealthState();
+  recordFailure(rate, err("rate-limit", { retryAfterSeconds: 30 }), { now: 0 });
+  assert.equal(healthCheckPassed(rate), false, "a rate-limit pause is never ended by a health check");
+  const off = newHealthState();
+  recordFailure(off, err("payment-required"), { label: "Groq" });
+  assert.equal(healthCheckPassed(off), false);
+  recordSuccess(off);
+  assert.match(off.disabledReason, /402/, "nothing in health.js ever clears 'switched off'");
 });
 
 test("proactive limits: a request the provider already said it would refuse isn't sent; the limit expires with time", () => {
@@ -227,7 +250,7 @@ test("core: a 503 that clears up is retried (counted locally) and Groq answers; 
   assert.equal(done().at(-1).answer.match(/MARKER-7Q/g).length, 1, "one answer, not two");
 });
 
-test("core: Groq keeps failing → after 2 retries Ollama answers, the circuit opens, and a FREE health check closes it", async (t) => {
+test("core: Groq keeps failing → after 2 retries Ollama answers, the circuit opens, and a FREE health check lets one probe through", async (t) => {
   const { mentor, done, groqChats, usage, next, events } = await setup(t);
   groq.fail = { status: 500 };
   await mentor.ask("what is a loop?", { general: true });
@@ -245,11 +268,73 @@ test("core: Groq keeps failing → after 2 retries Ollama answers, the circuit o
   await check.fn();
   assert.equal(groq.requests.filter((r) => r.path.endsWith("/models")).length, modelChecksBefore + 1, "the check used the free model list...");
   assert.equal(groqChats(), 3, "...never a chat request");
-  assert.equal(mentor.status().brain.pausedForSeconds, 0, "the circuit is closed");
+  assert.equal(mentor.status().brain.pausedForSeconds, 0, "the pause ended early (half-open)");
+  assert.equal(mentor.cloudState.openCount, 1, "but the backoff is kept until a real chat answer works");
   assert.ok(events.some((e) => e.type === "info" && /can be reached again/.test(e.data.message)));
   assert.equal(usage().healthChecks, 1, "health checks are counted locally too");
   await mentor.ask("one more", { general: true });
   assert.equal(done().at(-1).brain, "cloud");
+  assert.equal(groqChats(), 4, "the probe was one attempt");
+  assert.equal(mentor.cloudState.openCount, 0, "the working chat answer closed the circuit");
+});
+
+test("check 1: a passing /models check doesn't reset the backoff while chat keeps failing (one early probe, single attempts, doubling)", async (t) => {
+  const { mentor, groqChats, next, scheduled } = await setup(t);
+  groq.fail = { status: 500 }; // chat fails; the fake's model list (GET /models) keeps working
+  await mentor.ask("q1", { general: true });
+  assert.equal(groqChats(), 3, "a normal request: 1 attempt + 2 retries");
+  const paused = () => mentor.status().brain.pausedForSeconds;
+  assert.ok(paused() > 55 && paused() <= 60);
+
+  await next().fn(); // the health check passes (the model list works)
+  assert.equal(paused(), 0, "it may end the pause early once");
+  const checksScheduled = scheduled.length;
+  await mentor.ask("q2", { general: true });
+  assert.equal(groqChats(), 4, "the probe is ONE attempt, not 3");
+  assert.ok(paused() > 115 && paused() <= 120, `doubled to 120 s, not back to 60 (${paused()})`);
+  assert.equal(scheduled.length, checksScheduled, "no new health check: a passing model list can't shorten this streak again");
+
+  mentor.cloudState.pausedUntil = 0; // the 120 s are over
+  await mentor.ask("q3", { general: true });
+  assert.equal(groqChats(), 5, "again one attempt");
+  assert.ok(paused() > 235 && paused() <= 240, `doubled again to 240 s (${paused()})`);
+
+  groq.fail = null; // chat works again
+  mentor.cloudState.pausedUntil = 0;
+  await mentor.ask("q4", { general: true });
+  assert.equal(groqChats(), 6);
+  assert.equal(mentor.cloudState.openCount, 0, "only a working chat answer resets the backoff");
+  groq.fail = { status: 500 };
+  await mentor.ask("q5", { general: true });
+  assert.equal(groqChats(), 9, "a fresh streak: retries again (1 + 2)");
+  assert.ok(paused() > 55 && paused() <= 60, "and back to 60 s");
+});
+
+test("check 3: after HTTP 402, nothing re-enables Groq in this session (health checks, pauses ending, forged routes)", async (t) => {
+  const { mentor, groqChats, next } = await setup(t);
+  groq.fail = { status: 500 };
+  await mentor.ask("q1", { general: true }); // an outage first: the circuit opens and a health check waits
+  const waiting = next();
+  assert.equal(waiting.cancelled, false);
+  groq.fail = { status: 402 };
+  mentor.cloudState.pausedUntil = 0; // the outage pause is over
+  await mentor.ask("q2", { general: true });
+  assert.equal(groqChats(), 4, "the probe got the 402: no retry");
+  assert.match(mentor.cloudState.disabledReason, /HTTP 402/);
+  assert.equal(waiting.cancelled, true, "the waiting health check was cancelled");
+
+  groq.fail = null; // Groq is fine again, and...
+  await waiting.fn(); // ...even if that health check ran anyway (the model list works)
+  assert.match(mentor.cloudState.disabledReason, /HTTP 402/, "still switched off");
+  mentor.cloudState.pausedUntil = 0;
+  mentor.cloudState.openCount = 0; // even with the outage state fully reset
+  assert.equal(mentor.cloudReady(), false);
+  const forged = { cloud: true, reason: "cloud", provider: "groq", privacy: "no-training", dataClass: "general", optIn: true };
+  const answer = await mentor.askAI({ kind: "general", model: "gemma3:4b", messages: generalQuestionMessages({ question: "what is a loop?", ctx: mentor.context("gemma3:4b") }), route: forged });
+  assert.equal(answer.brain, "local", "a route made before (or forged) is still answered locally");
+  for (const q of ["q3", "q4", "q5"]) await mentor.ask(q, { general: true });
+  assert.equal(groqChats(), 4, "no request ever reached Groq again");
+  assert.match(mentor.previewRoute("hi", { general: true }).text, /switched off/);
 });
 
 test("core: a stream that breaks after the first word is NOT retried (it would double the answer): Ollama answers cleanly", async (t) => {

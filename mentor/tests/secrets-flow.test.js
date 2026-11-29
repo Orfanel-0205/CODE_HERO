@@ -215,7 +215,7 @@ test("live comments: a hard-coded secret is a warning with its line, never its v
 });
 
 test("Code with me: a proposal with a placeholder is BLOCKED everywhere; 'Move it to .env' is the safe way out", async (t) => {
-  const { mentor, coworker, write, root, latest, chatBodies } = await setup(t);
+  const { mentor, coworker, write, root, latest, chatBodies, saved } = await setup(t);
   write("projects/shop/package.json", '{ "name": "shop" }\n');
   const file = write("projects/shop/server.js", `const key = "${F.groq}";\nconsole.log("start");\n`);
   // The fake AI does what a real one does: it copies the placeholder it was given back into the code.
@@ -259,10 +259,20 @@ test("Code with me: a proposal with a placeholder is BLOCKED everywhere; 'Move i
 
   assert.equal(coworker.accept(next.id, { via: "window" }).ok, true);
   assert.equal(fs.readFileSync(file, "utf8"), 'const key = process.env.GROQ_API_KEY;\nconsole.log("server started");\n');
+  // M1 Step 4 check 2 (the learner): redaction must happen BEFORE anything is persisted. Accepting writes an undo copy
+  // of the ORIGINAL file (the one with the key) under logs/undo/: it must not contain the key either.
+  const undoDir = path.join(root, "logs", "undo");
+  const undoCopies = fs.readdirSync(undoDir, { recursive: true }).filter((n) => n.endsWith(".txt")).map((n) => fs.readFileSync(path.join(undoDir, n), "utf8"));
+  assert.ok(undoCopies.some((c) => c.includes("console.log(\"start\")")), "the undo copy of the original file exists");
+  assert.deepEqual(leaked(undoCopies.join("\n")), [], "the undo copy on disk has the key hidden");
+  assert.deepEqual(leaked(await saved()), [], "and nothing else saved contains it");
   const envExample = fs.readFileSync(path.join(root, "projects/shop/.env.example"), "utf8");
   assert.equal(envExample, "GROQ_API_KEY=your-key-here\n");
   assert.deepEqual(scanSecrets(envExample), [], "the template passes the commit scanner");
   assert.ok(!fs.existsSync(path.join(root, "projects/shop/.env")), "Kiritan never creates .env: you type the real value yourself");
+  // Last: Undo still works, because it restores from memory (with the real value), not from the redacted disk copy.
+  assert.equal(coworker.handle("undo", { id: next.id }).ok, true);
+  assert.equal(fs.readFileSync(file, "utf8"), `const key = "${F.groq}";\nconsole.log("start");\n`, "your file is exactly as before, key included");
 });
 
 test("every way a proposal is made (also ready-made files like a build step) gets the same block", async (t) => {
