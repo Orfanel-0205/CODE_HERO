@@ -195,6 +195,30 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
     - The status bar shows only the latest message (VOICEVOX start-up messages replace earlier ones). Persistent state belongs on the destination line or the Today tab.
     - Docs: `docs/m1-report.md` (new), `security.md` (M1 rows + 7 provider limitations), README (the privacy claims were pre-M1 and false).
     - The PROGRESS.md file is read by the app (current phase), so don't edit it during a window run.
+- **Kiritan 2.0 / M2 "Live Context v2" (approved 2026-11-29): follow `mentor/docs/m2-plan.md` one step at a time, report after each step, and wait for the learner's OK.** M1 is tagged `m1` (= `401db53`). Numbers: `mentor/docs/m2-baseline.md`. Never commit or tag for the learner.
+  - **The learner's decisions:**
+    - D1: without VS Code, use only the last file saved THIS session (if it still exists), else nothing. Never newest-by-modification-time, in any context path.
+    - D2: terminal context = a failed run, same workspace, within 10 min, visible and removable. Runs are kept in memory for 10 min at most.
+    - D3: exclusions apply to one question only.
+    - D4: the planner gets the project tree only with a "use my open project" checkbox.
+    - D5: the typed-question lesson check is cached by content hash.
+    - D6: dev-server errors are optional.
+  - **The learner's clarifications:**
+    - C1: after a protocol-2 window has connected, an old 0.4.0 extension never becomes the context source again until an explicit choice or a restart.
+    - C2: the send uses exactly the frozen preview snapshot. An unknown or expired snapshot is refused, and the preview is refreshed.
+    - C3: cached checks are for typed questions only, labeled "cached". Debug, Review, Run tests and explicit verification always run fresh (a content hash doesn't prove the environment is unchanged).
+  - **Sessions:**
+    - `seq` is scoped to one session (one VS Code window run) and is never compared across sessions.
+    - The active window is the connected session that most recently GAINED focus. Losing focus doesn't clear it (clicking into Kiritan takes focus from VS Code).
+    - When the active window disconnects: no active window, and no silent fallback.
+  - Race tests are deterministic: fixed delivery order (unit: direct calls; bridge: each request awaited). No timers or random delays.
+  - Context is never written to disk. M1's `askAI` checks stay the final authority.
+  - `lessons/phase-1-javascript/_e2e-vscode-mwzmll5b/` is disposable test output (the fixture plus one fix accepted in the real app on 2026-11-28). The learner chose NOT to delete it.
+  - **Step 0 (done 2026-11-29, not committed):**
+    - `tests/m2-characterization.test.js`: 14 CHARACTERIZATION tests (today's behavior that M2 changes on purpose, each naming its finding and step) and 2 KEEP tests (must not change).
+    - When a step changes pinned behavior, update that test in the same step and list it in m2-baseline.md.
+    - **Lesson (2026-11-29): never import the test helpers (`makeMentor` etc.) into a plain `node` script.** Outside `node --test`, they behave like the real app: the real `mentor/.env`, the real `%APPDATA%\CODE_HERO\audit-secure` (two orphan anchor files were created that way) and the real sandbox folder. Run measurements as a `node --test` file with `--import ./tests/helpers/network-guard.mjs`, and check the audit folder before and after.
+    - The voice window suite writes and then restores the learner's real `mentor/cache/settings.json` (no test-only path yet; the fingerprint doesn't cover it).
 - After changing any UI, look at a screenshot from the e2e test. A test once passed while the evidence bar was invisible.
 - **Roadmap for evolving Kiritan: `mentor/docs/PLAN.md`** (audit, principles, phases 1–8, open decisions). Follow its phase order and update its status as phases finish. Core principle: code verifies, AI explains.
 - It's also their long-term portfolio project. In later phases they extend it themselves (React dashboard, database, tests, mobile).
