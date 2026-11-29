@@ -2,8 +2,8 @@
 
 Your free AI pair programmer: a **floating character (東北きりたん / Kiritan)** that stays on top of your screen. She reviews your code every time you save, shows you the exact line to fix, reads errors off your screen, and talks to you with her VOICEVOX voice.
 
-- **Free:** Ollama (AI on your laptop), VOICEVOX (voice) and Windows OCR (screen reading). **Optional:** a free Groq key for a much stronger brain (see *Groq* below).
-- **Private:** without a Groq key, nothing leaves your laptop. With one, your code and questions go to Groq, but **screen text and screenshots never do**.
+- **Free:** Ollama (AI on your laptop), VOICEVOX (voice) and Windows OCR (screen reading). **Optional:** a free Groq key for general questions (see *Groq* below). Kiritan never pays for anything: no paid API, no card.
+- **Private (M1):** your code, files, diffs, terminal output, VS Code context and screen **always stay on your laptop** (Ollama), with or without a Groq key. Only a general question that you mark 🌐 *no code*, and that passes the privacy checks, may go to Groq.
 - **Light:** the AI only works when you save, ask, or when screen watch finds a real error. Only one AI model is in memory at a time.
 - **Writes code with you:** 🔧 Fix my code, ✍ Write it, 🧪 Write tests. You see a diff and accept or reject (see *Code with me* below).
 
@@ -31,13 +31,16 @@ Prefer the terminal? Use **`Start-Mentor-Terminal.cmd`** instead. It has the sam
 | **Code** tab | Your whole file, with the problem line highlighted (an orange dot means there's a new highlight) |
 | **Today** tab | What you've done today: reviews, bugs found, files and your day streak |
 | Ask box | Type a question. She knows the last file you saved. Asking interrupts her if she's still talking. |
+| 🌐 (next to 🎤) | **General question, no code**: only this one question is sent, with nothing attached. If it passes the privacy checks it may go to Groq. Off by default, and it turns itself off after you send. |
+| Line under the ask box | Where your next question goes, **before** you send it: *"💻 Stays on this laptop (Ollama), with your open file."* or *"☁ Goes to Groq …"*. It's a promise: if it shows 💻, the question stays on your laptop even if Groq comes back meanwhile. |
 | 🎤 (or **Ctrl + Alt + Space**) | Talk instead of typing: press, speak, press again. Works offline (see *Voice* below). |
 | ✍ **Code** | Opens the *Code with me* row: 🔧 **Fix my code** · ✍ **Write it** (what you typed in the Ask box, or the comment at your cursor) · 🧪 **Write tests** · 🏗 **Plan a project** · 📝 **Commit coach** |
 | 🟢 **Live** feed | What you just wrote, named in technical terms ("Express route handler", "destructuring"). Hover for the meaning, click for a deeper explanation. |
 | 👀 **Look** | She reads your screen once and explains it (great for error messages) |
 | 🔁 **Review** | Review your last file again |
-| ⚡ **Everyday / ★ Senior** | Fast mode, or a slower mode that thinks harder (with Groq: the same model thinks longer; without: needs `gpt-oss:20b`) |
+| ⚡ **Everyday / ★ Senior** | Fast mode, or a slower mode that thinks harder (for your code: needs `gpt-oss:20b` on your laptop; for 🌐 general questions on Groq: the same model thinks longer) |
 | ☁ / model name next to each answer | Who really answered: ☁ Groq, or the model on your laptop |
+| **Today** tab: 💻 / ☁ lines | Today's AI use per provider: requests, tokens (*reported* by the provider, or *≈ estimated* when it didn't say), retries, errors. Counted only on this laptop (`logs/provider-usage.json`): numbers only, never your questions, code or answers. |
 | 📺 **Watch** | Screen watch on/off (see below) |
 | **EN / JP** | She speaks English (with a Japanese accent) or Japanese |
 | 🔊 | Voice on/off |
@@ -141,20 +144,24 @@ Commands only count as a **whole** short sentence, so "why should I stop the loo
 - **Windows recognizer** (default, already on your PC): good for commands and short questions.
 - **Whisper** (optional, more accurate for longer questions): `npm run setup:whisper` shows exactly what it would download (about 157 MB) and changes nothing. `npm run setup:whisper -- --yes` installs it into `tools/whisper` after checking both files' SHA-256. Delete that folder to remove it.
 
-## Groq: the free cloud brain (Phase 4.5, optional)
+## Groq: general questions only (optional; M1 privacy routing)
 
-The model on your laptop (gemma3:4b) is small. Groq runs much bigger open models (like `gpt-oss-120b`) very fast, on a **free plan with daily limits**.
+The model on your laptop (gemma3:4b) is small. Groq runs much bigger open models (like `gpt-oss-120b`) very fast, on a **free plan with daily limits** (no card needed).
 
 1. Make a free account at **console.groq.com** → API Keys → create a key.
 2. Copy `mentor/.env.example` to **`mentor/.env`**, and paste your key after `GROQ_API_KEY=`. **Never paste the key into a chat or commit it**: `.env` is in `.gitignore`.
-3. Restart Kiritan. The status bar says *"☁ Main brain: Groq (gpt-oss-120b). Backup: gemma3:4b on this laptop."*
+3. Restart Kiritan. The status bar says *"☁ Groq (gpt-oss-120b) is ready for general questions you mark "no code". Your code, files, terminal and screen always stay on this laptop (gemma3:4b)."*
 
-How it behaves:
-- **Groq first, your laptop as backup.** No internet, free limit reached, a wrong key, or Groq being slow: the next answer comes from gemma3:4b by itself, and the window says why. Groq comes back by itself when the pause is over.
-- **Screen text never goes to Groq.** 👀 Look and 📺 screen watch always use your laptop's model (fixed in code, not a setting).
-- **Today tab:** *"☁ Groq today: 12 requests · 41K tokens · 988 of 1,000 requests left"*.
+How it behaves (since M1):
+- **Your laptop answers everything about your code.** Reviews, fixes, Code with me, plans, the Commit coach, terminal errors, 👀 Look and 📺 screen watch always use Ollama. That's fixed in code, not a setting. A task Kiritan doesn't recognize also stays local ("fail closed").
+- **Groq only gets a general question you mark 🌐**, and only if it passes the checks: nothing attached, and no code, file paths, links, emails, terminal output or secrets (even written as words, like "my password is …") in the question. If a check fails, the question is answered on your laptop and the line under the ask box says why.
+- **What Groq promises:** it doesn't train on what you send, but **may keep it up to 30 days**. That's Groq's promise, which Kiritan can't check. The checks can't recognize *confidential ideas* (a business plan, a client's name), so only mark 🌐 for questions you'd be fine posting in public.
+- **When Groq has a problem:** a short outage is retried at most twice, then your laptop answers and Groq pauses (60 s, doubling up to 10 min) while a free model-list check watches for it to come back. A daily limit Groq said is used up: the request isn't even sent. A wrong key, or Groq asking for payment (HTTP 402): **Groq is switched off for the rest of the session**, and Kiritan never pays.
+- **Problems never make anything less private:** an outage, a limit or a 402 only ever moves a question from Groq to your laptop, never the other way.
+- **Today tab:** *"☁ Groq (gpt-oss-120b) today: 3 requests · 1.2K tokens reported by Groq · 997 of 1,000 requests left"*.
 - The fact-checker checks Groq's answers too. Bigger models make fewer mistakes, but not zero.
 - No key = everything works exactly like before, 100% local.
+- **No Ollama and no key:** Kiritan still starts. There are no AI answers (and your code is never sent anywhere instead), but lesson runs, exercise tests, live comments, the secret scan, the audit log and the Commit coach's safety warnings still work. When you start Ollama, she notices by herself (a free check every minute at first, then less often, at most every 10 minutes; restarting Kiritan is faster).
 
 ## Code with me (Phase 4.5)
 
@@ -248,7 +255,7 @@ All of this is done by code (`privacy.js`), not by the AI:
 - **Your own `mentor/.env`:** its exact key and password values are hidden everywhere, whatever their format.
 - **Before every commit:** `npm.cmd --prefix mentor run secrets:scan` (and the pre-commit hook) check the **staged** files, including UTF-16 files, and list any file they couldn't read.
 
-**Limits (detection by patterns reduces risk, it never removes it):** unknown key formats, a password that appears **only** in a plain sentence, secrets split or encoded (base64), and text in images aren't recognized. Your home path can still reach the AI inside terminal output or error text. Replacing it would silently change real paths in your code, so it's left as is. The real defense is keeping secrets in `.env`.
+**Limits (detection by patterns reduces risk, it never removes it):** unknown key formats, secrets split or encoded (base64), and text in images aren't recognized. Since M1, a secret written as plain words ("my password is …", "api key: …") is hidden in every AI request and everything saved, but an unusual phrasing ("it's Wolf2028 for the db") can still slip through. Your home path can still reach the AI inside terminal output or error text. Replacing it would silently change real paths in your code, so it's left as is. The real defense is keeping secrets in `.env`.
 
 ### 🔒 The sandbox: where code runs (M0)
 Your lesson files, exercise tests, Kiritan's own suggested code and Code-with-me tests all run **only inside Kiritan's sandbox**:
@@ -299,8 +306,8 @@ Kiritan keeps a signed record of what she does in `mentor/logs/audit/`: AI reque
 
 | Command | What it does |
 |---|---|
-| `npm test` | 255 automated tests (one real-PostgreSQL test runs only when `MENTOR_TEST_DATABASE_URL` is set), with no Ollama or GPU needed (fake Ollama). They cover the queue, Stop, fact checks, the `print` regression, bridge security, VS Code context, the code reader, **curriculum content (every example and answer is run)**, exercises (reference solutions must pass), the hint ladder, the Teach, Pair and Debug modes, **speech cleanup and the sentence pipeline, spoken commands, the real Windows recognizer**, and **Groq routing, privacy, fallbacks and key safety, plus Code with me**, and **live comments, the planner and build steps, the SQL checker's safety rules, and the Git coach on real temporary repositories**, **secret handling (placeholders in every AI request, blocked proposals, scrubbed logs) and the staged-file scanner**, and **the audit log (every tampering case, crashes, rotation, retention, two writers at once, real Windows permissions, the CLI)**, **the sandbox (real sandboxed runs: every forbidden action, junctions, memory and loop limits, failing closed)** (a fake Groq, so no key or quota is used). |
-| `npm run test:e2e` | Opens the real window: Stop (fake AI), Teach/Pair/Debug plus hints (fake AI), a smoke test (real AI and voice) with CPU, RAM and GPU measured, **voice** (a fake microphone says "teach me loops"; pause, speed and Stop are checked), **cloud** (fake Groq: label, usage, fallback), **code** (fix → diff → Accept → Undo; the lessons rule; a blocked proposal → Move it to .env), **build** (live comments over the real bridge; plan → PLAN.md → build a step → files on disk; Commit coach) and **audit** (the Today line; a tampered log shows red and nothing is re-anchored; widened permissions) and **sandbox** (the self-test line; a blocked write; fail closed: nothing runs). Close Kiritan first. Window tests never use your real Groq key. |
+| `npm test` | 352 automated tests (one real-PostgreSQL test runs only when `MENTOR_TEST_DATABASE_URL` is set), with no Ollama or GPU needed (fake Ollama). A **network guard** fails any test that connects outside this laptop. M1 added **providers, the privacy policy and its backstop, the preview rule, retries, the circuit breaker, health checks, the 402 guard, local usage counts, and the release drills (`tests/m1-drills.test.js`: no key, nothing up, every private job type with Groq ready, outages, secrets in every saved file)**. Earlier phases: They cover the queue, Stop, fact checks, the `print` regression, bridge security, VS Code context, the code reader, **curriculum content (every example and answer is run)**, exercises (reference solutions must pass), the hint ladder, the Teach, Pair and Debug modes, **speech cleanup and the sentence pipeline, spoken commands, the real Windows recognizer**, and **Groq routing, privacy, fallbacks and key safety, plus Code with me**, and **live comments, the planner and build steps, the SQL checker's safety rules, and the Git coach on real temporary repositories**, **secret handling (placeholders in every AI request, blocked proposals, scrubbed logs) and the staged-file scanner**, and **the audit log (every tampering case, crashes, rotation, retention, two writers at once, real Windows permissions, the CLI)**, **the sandbox (real sandboxed runs: every forbidden action, junctions, memory and loop limits, failing closed)** (a fake Groq, so no key or quota is used). |
+| `npm run test:e2e` | Opens the real window: Stop (fake AI), Teach/Pair/Debug plus hints (fake AI), a smoke test (real AI and voice) with CPU, RAM and GPU measured, **voice** (a fake microphone says "teach me loops"; pause, speed and Stop are checked), **cloud** (fake Groq: the 🌐 toggle and the destination line, a code question that stays local, label, usage lines, fallback), **code** (fix → diff → Accept → Undo; the lessons rule; a blocked proposal → Move it to .env), **build** (live comments over the real bridge; plan → PLAN.md → build a step → files on disk; Commit coach) and **audit** (the Today line; a tampered log shows red and nothing is re-anchored; widened permissions) and **sandbox** (the self-test line; a blocked write; fail closed: nothing runs) and **layout** (the proposal card's Accept row at 460 px and 380 px). Close Kiritan first. Window tests never use your real Groq key. |
 | `node tests/e2e/vscode.e2e.mjs` | Your **real VS Code** with the installed extension: connection, live file, VS Code's problems, the Explain button. It uses its own throwaway copy of the `print` bug, never your `hello.js`. |
 | `npm run bench` | Scores every installed model on 13 real Kiritan tasks. Results go to `bench/results/`. Nothing is downloaded. |
 | `npm run bench -- --runs 3 groq:openai/gpt-oss-120b groq:openai/gpt-oss-20b gemma3:4b` | The same, including Groq models (needs your key; about 39 requests per Groq model from today's free limit) |
@@ -326,7 +333,10 @@ The small local AI is helpful but **not always right**. In testing it caught rea
  You ask / Look ──┼─► core.js (the brain: one job at a time)
  Screen watch ────┘        │
    (screen.js: OCR,        ├─ prompts.js builds the instructions (your code + lesson + level)
-    errors.js: patterns)   ├─ ai.js asks Ollama (gemma3:4b) on your laptop
+    errors.js: patterns)   ├─ askAI(): the only door to any AI. Privacy rules pick the
+                           │   provider (providers/), secrets become placeholders, then
+                           │   Ollama (gemma3:4b) on your laptop answers, or Groq for a
+                           │   🌐 general question that passed the checks
                            └─ logs/ saves what happened (for the Today tab)
                                    │
               ┌────────────────────┴────────────────────┐
@@ -347,7 +357,11 @@ The small local AI is helpful but **not always right**. In testing it caught rea
 | `verify.js` | Real checks: syntax check, and running lesson files (or your unsaved copy) with a time limit |
 | `guards.js` | The fact-checker, plus hiding solutions in Learning Mode |
 | `ai.js` | Talks to Ollama (and can be cancelled) |
-| `cloud.js` | Talks to Groq (optional): streaming, limits, errors. The key stays inside this file's code, never in `process.env`. |
+| `cloud.js` | The older Groq interface, kept so the benchmark and `core.js` didn't change (M1 Step 1). The real work is in `providers/`. The key is never put in `process.env`. |
+| `providers/openai-compatible.js`, `groq.js`, `ollama.js`, `registry.js` | The AI providers (M1): one generic adapter for OpenAI-style APIs (streaming, hidden `<think>` text, limits, errors), the Groq preset (privacy class `no-training`), Ollama (class `local`, with first-word and idle timeouts), and the registry that builds them from `config.json` + `.env` |
+| `providers/policy.js`, `router.js` | The privacy rules: what kind of data a request holds (`screen`, `private-code`, `general`), the checks a general question must pass, and which provider may receive it. Anything unclear stays local. `router.js` also writes the line under the ask box. |
+| `providers/reliability.js`, `health.js` | Retries (at most 2, only temporary failures, never after the first word, Stop wins), the circuit breaker, rate-limit pauses, the 402 switch-off, and the free health checks |
+| `providers/usage.js` | Today's AI use per provider in `logs/provider-usage.json`: numbers and fixed labels only, reported and estimated tokens kept apart, 31 days kept |
 | `cowork.js` | Code with me: requests, the lessons rule, checking proposals, Accept / Reject / Undo |
 | `diff.js` | The line-by-line diff shown on proposal cards |
 | `live.js` | Live comments: names what you write (acorn, no AI), with plain-English meanings and the SQL injection check |
@@ -394,10 +408,12 @@ The small local AI is helpful but **not always right**. In testing it caught rea
 | `voiceInput.engine` | `"auto"` (Whisper if installed, otherwise Windows), `"windows"`, `"whisper"` or `"off"` |
 | `voiceInput.hotkey` | The talk hotkey, default `"Control+Alt+Space"`. Set `null` for no hotkey. |
 | `voiceInput.maxSeconds` | Longest recording (default 15) |
-| `cloud.enabled` | `true` = use Groq when `mentor/.env` has a key (`false` = always local) |
+| `cloud.enabled` | `true` = Groq may answer 🌐 general questions when `mentor/.env` has a key (`false` = always local). Your code stays local either way. |
 | `cloud.model` | Which Groq model (default `openai/gpt-oss-120b`; the benchmark decides) |
 | `cloud.reasoningEffort` | `"low"` (fast), `"medium"` or `"high"`. Senior mode always uses `"high"`. |
 | `cloud.timeoutSeconds` | How long to wait for Groq before answering locally (default 60) |
+| `privacy.mayTrainProviders` | Default `false`: a provider that may train on what you send is never used. Even `true` would allow it only for 🌐 general questions, never as a fallback. No such provider is set up. |
+| `reliability.*` | Retries and pauses (defaults: `cloudRetries` 2, `circuitOpenSeconds` 60 up to `circuitMaxOpenSeconds` 600, `healthCheckSeconds` 60 up to `healthCheckMaxSeconds` 600, `shortRateLimitWaitSeconds` 5, `ollamaFirstTokenSeconds` 240, `ollamaIdleSeconds` 90). An old `config.json` without this section gets these defaults. |
 | `KIRITAN_DATABASE_URL` (in `mentor/.env`, not config.json) | The SQL checks' test database (see *PostgreSQL* above). Without it, SQL is marked "not checked". |
 | `screenWatch.everySeconds` | How often screen watch looks |
 | `screenWatch.apps` | Which apps count as "coding" (process names) |
@@ -414,14 +430,15 @@ Kiritan's voice is free for personal **and** commercial use, as long as you cred
 | Problem | Fix |
 |---|---|
 | Nothing happens when I start it | Start it with `Start-Mentor.cmd`, not `electron .` from a VS Code terminal. VS Code can set `ELECTRON_RUN_AS_NODE`, and the .cmd file clears it. |
-| "Can't reach Ollama" | Open the Ollama app, then start the mentor again. |
+| "Can't reach Ollama" | Open the Ollama app. Kiritan keeps working without AI answers and notices when Ollama is running (restarting her is faster). |
 | She uses the Windows voice | VOICEVOX wasn't found or didn't start. Check it's installed, or set `voicevox.enginePath`. |
 | The first answer is slow | Normal. The model is loading. After that, reviews take about 5–20 seconds. |
 | "Not enough memory" | Close big apps, or go back to Everyday mode. |
 | 🎤 is grey | Windows' English speech recognizer isn't installed: Settings → Time & language → Speech → add English (United States). |
 | She doesn't understand me | Speak a bit slower and closer to the mic, and use the command words above. For longer questions, install Whisper (`npm run setup:whisper`). |
 | "The Groq key isn't valid" | Check `mentor/.env`: one line, `GROQ_API_KEY=gsk_...`, no quotes or spaces. Then restart Kiritan. |
-| Answers say "came from gemma3:4b on your laptop" | Groq's free limit or the internet. Normal: Groq comes back by itself (the Today tab shows when). |
+| Answers say "came from gemma3:4b on your laptop" | Normal for anything about your code (it always stays local). For a 🌐 general question: Groq's free limit, the internet, or a privacy check (the line under the ask box says which). Groq comes back by itself after a pause (the Today tab shows it). |
+| ☁ Groq line says "off (it asked for payment; Kiritan never pays)" | Groq answered HTTP 402. It's switched off until you restart Kiritan, and nothing is paid. Check your Groq account; the free plan needs no card. |
 | No "Kiritan: Fix this" in VS Code | Reload VS Code once after installing the extension (Ctrl+Shift+P → "Developer: Reload Window"). |
 | "🐘 SQL checks are off: the password ... doesn't match" | The password in `KIRITAN_DATABASE_URL` must be the one you used in `CREATE ROLE`. Letters and numbers only. |
 | "the kiritan_sandbox database doesn't exist yet" | Run step 2 of the PostgreSQL setup in pgAdmin, one statement at a time. |

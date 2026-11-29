@@ -155,6 +155,15 @@ test("describeDestination: one plain sentence for every decision, shown before a
   assert.doesNotMatch(say({ cloud: true, privacy: "no-training" }), /private|local|zero retention/i, "never calls a no-training provider private or local");
 });
 
+test("describeDestination (M1 Step 6): with Ollama not running, a local route never promises an answer, and a cloud route is unchanged", () => {
+  const say = (route) => describeDestination(route, { cloudLabel: "Groq", localAvailable: false }).text;
+  for (const route of [{ cloud: false, reason: "private-code-stays-local", why: "no-opt-in" }, { cloud: false, reason: "no-key" }, { cloud: false, reason: "screen-text-stays-local" }]) {
+    assert.equal(say(route), "💻 No AI answer: Ollama isn't running (nothing sent).", route.reason);
+  }
+  assert.match(say({ cloud: true, privacy: "no-training" }), /^☁ Goes to Groq/, "a general question Groq can answer still says so");
+  assert.ok(say({ cloud: false, reason: "no-key" }).length <= "💻 Stays on this laptop (Ollama), with your open file.".length, "no longer than the everyday line (a wrapped line shrinks the content area)");
+});
+
 function envWith(t, text) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kiritan-registry-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

@@ -111,7 +111,7 @@ const DEFAULT_CONFIG = {
     disconnectAfterSeconds: 60,
   },
   cloud: {
-    enabled: true,             // used only when mentor/.env has GROQ_API_KEY=... (Ollama stays the backup)
+    enabled: true,             // used only when mentor/.env has GROQ_API_KEY=..., and since M1 only for 🌐 general questions
     provider: "groq",
     url: "https://api.groq.com/openai/v1",
     model: "openai/gpt-oss-120b", // chosen by the benchmark (docs/phase-4.5-report.md)
@@ -460,7 +460,7 @@ export class Mentor extends EventEmitter {
     const route = general === true
       ? this.chooseBrain(GENERAL_KIND, prompts.generalQuestionMessages({ question: String(question ?? "").trim() || "…", ctx: this.context(this.activeModel()) }), { optIn: true })
       : { ...this.chooseBrain("question", []), why: "no-opt-in" };
-    return { ...describeDestination(route, { cloudLabel: this.cloud?.label ?? "the cloud provider" }), general: general === true };
+    return { ...describeDestination(route, { cloudLabel: this.cloud?.label ?? "the cloud provider", localAvailable: this.localAvailable }), general: general === true };
   }
 
   /**
@@ -632,10 +632,12 @@ export class Mentor extends EventEmitter {
     try {
       await this.checkOllama();
     } catch (err) {
-      if (!this.cloud) throw err;
-      // Groq can still answer. Only screen-text jobs (Look, screen watch) need Ollama.
       this.localAvailable = false;
-      this.info(`⚠ ${err.message} Until Ollama runs, only general questions you mark "no code" can be answered (by Groq). Everything with your code needs Ollama.`, "warn");
+      // M1 Step 6 (the "nothing up" drill): before, with no Groq key this stopped the whole start, so file watching,
+      // exercise tests and the sandbox self-test never ran. Now only the AI is missing; everything else starts.
+      this.info(this.cloud
+        ? `⚠ ${err.message} Until Ollama runs, only general questions you mark "no code" can be answered (by Groq). Everything with your code needs Ollama.`
+        : `⚠ ${err.message} Until then there are no AI answers (your code never goes to the cloud), but the rest works: lesson runs, exercise tests, live comments, the secret scan, the audit log and the Commit coach's safety checks.`, "warn");
       this.startOllamaHealthChecks(); // M1 Step 4: notices when Ollama starts (free model list, backing off to 10 min)
     }
     if (this.cloud) await this.checkCloud();
@@ -652,7 +654,9 @@ export class Mentor extends EventEmitter {
     // even when Groq is set up (before Step 3 it wasn't, because Groq answered first). Groq only answers general
     // questions you mark "no code".
     if (warmUp && this.localAvailable) this.warmUp();
-    else if (this.cloud && !this.cloudState.disabledReason) this.emit("ready");
+    // M1 Step 6: without Ollama, "ready" says which answers are possible, so the window doesn't promise a review.
+    else if (this.cloud && !this.cloudState.disabledReason) this.emit("ready", this.localAvailable ? undefined : { ai: "general-only" });
+    else if (!this.localAvailable) this.emit("ready", { ai: "none" }); // no AI right now, but everything else is ready
   }
 
   async checkOllama() {
@@ -1831,6 +1835,10 @@ export class Mentor extends EventEmitter {
         }
       }
       if (brain === "local") {
+        if (!this.localAvailable && !this.cloud) {
+          // M1 Step 6: no AI at all (Ollama down, no cloud provider). A clear answer, not a connection error.
+          throw new Error("Ollama isn't running, so there's no AI answer right now (your code never goes to the cloud). Lesson runs, exercise tests, live comments, the secret scan and the audit log still work. Start the Ollama app: I'll notice when it's running.");
+        }
         if (!this.localAvailable && this.cloud) {
           throw new Error(route.reason === "screen-text-stays-local" || route.reason === "images-stay-local"
             ? "Reading your screen needs Ollama, because screen text never goes to the cloud. Start the Ollama app."

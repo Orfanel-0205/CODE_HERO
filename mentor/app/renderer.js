@@ -49,7 +49,11 @@ const CHIPS = {
 
 const handlers = {
   info: ({ message, level }) => setStatus(message, level),
-  ready: () => setStatus("Ready! Save a file and I'll review it.", "ok"),
+  ready: (d) => { // M1 Step 6: without Ollama, don't promise a review
+    if (d?.ai === "none") setStatus("Ready, but no AI answers until Ollama runs. Lesson runs, tests and live comments work.", "warn");
+    else if (d?.ai === "general-only") setStatus("Ready, but until Ollama runs only 🌐 general questions can be answered.", "warn");
+    else setStatus("Ready! Save a file and I'll review it.", "ok");
+  },
   state: applyStatus,
   portrait: setPortrait,
   credit: (text) => { $("credit").textContent = text; },

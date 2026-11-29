@@ -61,10 +61,13 @@ const PRIVACY_TEXT = {
  * One plain sentence for the window: where this request goes and why, shown BEFORE it's sent.
  * Returns { cloud, provider, privacy, reason, why, text }.
  */
-export function describeDestination(route, { cloudLabel = "the cloud provider", localLabel = "Ollama" } = {}) {
+export function describeDestination(route, { cloudLabel = "the cloud provider", localLabel = "Ollama", localAvailable = true } = {}) {
   let text;
   if (route.cloud) {
     text = `☁ Goes to ${cloudLabel} (${PRIVACY_TEXT[route.privacy] ?? PRIVACY_TEXT.unknown}). Only your question is sent.`;
+  } else if (!localAvailable) {
+    // M1 Step 6: the line is a promise, so it never promises an answer nobody can give (and nothing goes elsewhere).
+    text = `💻 No AI answer: ${localLabel} isn't running (nothing sent).`;
   } else if (route.reason === "private-code-stays-local" && route.why === "no-opt-in") {
     text = `💻 Stays on this laptop (${localLabel}), with your open file.`; // the everyday case: one short line
   } else {

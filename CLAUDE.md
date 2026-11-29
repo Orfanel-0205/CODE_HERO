@@ -188,6 +188,13 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
     - **The window's CSP (`style-src 'self'`) blocks injected `<style>`.** Probes use a constructable stylesheet (CSSOM).
   - **The secret scanner flags a setting whose name contains token/secret/key/password when it's given a string value of 6+ characters** (for example a setting named maxTokensField holding the text max_tokens). Name settings accordingly, or build test values at runtime. Never weaken the scanner. Run `scan-files` on new files before reporting.
   - Don't edit files the app loads while a window run is in progress. A run counts only if the code was fixed for the whole run (record hashes).
+  - **Step 6 (done 2026-11-29, NOT committed; the learner commits and tags `m1`):**
+    - `tests/m1-drills.test.js` holds 7 release drills through `core.js` (no key; cloud off; 11 private job types + a forged route with Groq ready; outages/402/limits; secrets in every request and saved file; retention + old config; **nothing up**).
+    - **Nothing up** (Ollama down, no key): `start()` no longer throws. It emits `ready` with `{ ai: "none" }` (`"general-only"` when Groq is ready), the destination line says "💻 No AI answer: Ollama isn't running (nothing sent).", and `askAI` gives a clear error. The Commit coach shows its warnings without AI.
+    - SQL checks only run on AI proposals and plans, so never claim they work without AI.
+    - The status bar shows only the latest message (VOICEVOX start-up messages replace earlier ones). Persistent state belongs on the destination line or the Today tab.
+    - Docs: `docs/m1-report.md` (new), `security.md` (M1 rows + 7 provider limitations), README (the privacy claims were pre-M1 and false).
+    - The PROGRESS.md file is read by the app (current phase), so don't edit it during a window run.
 - After changing any UI, look at a screenshot from the e2e test. A test once passed while the evidence bar was invisible.
 - **Roadmap for evolving Kiritan: `mentor/docs/PLAN.md`** (audit, principles, phases 1–8, open decisions). Follow its phase order and update its status as phases finish. Core principle: code verifies, AI explains.
 - It's also their long-term portfolio project. In later phases they extend it themselves (React dashboard, database, tests, mobile).

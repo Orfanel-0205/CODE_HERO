@@ -127,7 +127,21 @@ export class GitCoach {
     const messages = prompts.commitMessageMessages({ branch: status.branch, stat, diff: diff || "(only new files; see the list above)", recent, ctx: m.context(model) });
     const route = m.chooseBrain("git", messages);
     m.emit("job-start", { kind: "git", title: `📝 Commit coach: ${status.files.length} changed file${status.files.length > 1 ? "s" : ""}`, model: m.brainLabel(route, model), brain: route.cloud ? "cloud" : "local", file: null, code: null, codeLanguage: null });
-    const answer = await m.askAI({ kind: "git", model, messages, route, signal, maxTokens: 300 });
+    // M1 Step 6 (the "nothing up" drill): the safety warnings above are plain code, so they're shown even when no AI
+    // can write the message (before, a failed AI call hid them).
+    let answer = null;
+    try {
+      answer = await m.askAI({ kind: "git", model, messages, route, signal, maxTokens: 300 });
+    } catch (err) {
+      if (signal?.aborted || err?.name === "AbortError") throw err;
+      view.message = "";
+      view.why = "";
+      view.commands = dangerous.length ? dangerous.flatMap((w) => w.fix ?? []) : ['git commit -m "type: what you changed"'];
+      view.explanation = `${dangerous.length ? "Fix the warnings first. Committing a secret puts it in the history for good, even if you delete it later. " : ""}No AI could write a message right now (${err.message.split(".")[0]}), so write your own: type: what changed, in the imperative mood.`;
+      m.emit("job-error", { message: err.message }); // ends the "thinking" state; the panel below stays
+      this.show(view);
+      return view;
+    }
     const parsed = prompts.parseCommitMessage(answer.raw);
     view.message = parsed.message || "chore: update project";
     view.why = parsed.why;

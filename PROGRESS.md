@@ -2,7 +2,7 @@
 
 **Current phase:** 0–1 (Tools + JavaScript basics)
 **Weekly time:** about 5 hours
-**Next up:** change the kiritan_checker password → save Lesson 01 → plan and build the shop API with Kiritan → first commit
+**Next up:** commit M1 Step 6 + tag `m1` → change the kiritan_checker password → fix and save Lesson 01 (`print` → `console.log`) → plan and build the shop API with Kiritan
 
 ## Skills checklist
 
@@ -247,3 +247,37 @@
   2. Back to learning: fix `hello.js` (`print` → `console.log`), then the shop API project.
   3. M1 (providers + schemas) when you're ready.
 - **Practice task (10 min):** run `npm.cmd --prefix mentor run sandbox:firewall -- measure` yourself, and explain each line of the table in your own words. Which line would worry you most as a security tester, and why?
+
+### 2026-11-28 → 29: Kiritan 2.0, M1 "Providers, Privacy Routing & Reliability" (Steps 0–6)
+- **Your decisions:** strict privacy (your code always stays on Ollama; Groq only gets general questions), unknown task kinds stay local, no "may train" providers, the 🌐 per-question opt-in, keep gemma3:4b as planner (decision A), plain-words secrets caught everywhere (decision B), the preview rule (never less private than the window showed), and a $0 budget.
+- **What changed for you:**
+  - Your code, files, terminal and screen never leave the laptop, even with a Groq key.
+  - Press 🌐 for a general question. The line under the ask box shows where it goes before you send.
+  - Groq problems never make anything less private. Kiritan never pays: at most 2 retries, and HTTP 402 switches Groq off.
+  - The Today tab shows today's AI use per provider ("reported" vs "≈ estimated" tokens).
+  - With no Ollama and no key, Kiritan still starts and says honestly that no AI can answer.
+- **Done by you:** committed Steps 3, 4 and 5 (`cd81f6e`, `7d8c0f9`, `41af5f9`); you authorized the Step 2 commit and the Step 4 final-checks commit (`ffa1c13`).
+- **Step 6 (release check):**
+  - 7 release drills, plus 3 bugs found and fixed:
+    - with no Ollama and no key, Kiritan didn't start at all;
+    - the Commit coach hid its `.env` warning when no AI could answer;
+    - the window promised "I'll review it" when no AI could.
+  - The README still described the old "Groq first" routing (fixed).
+- **Final check (on the final code):**
+  - 353 unit tests: 352 pass, 0 fail, 1 skipped.
+  - 10 window suites, 175 checks: all pass.
+  - Real VS Code: 8/8.
+  - Real database: 8/8.
+- **What was hard:** proving a negative ("nothing reached Groq") so the test can't pass for the wrong reason.
+- **QA concepts you practiced (your own answers in the reviews):**
+  - **False positives:** a test that passes on its own timeout proves nothing (the bridge test).
+  - **Negative testing + positive controls:** show the check *can* fail before trusting a pass.
+  - **Mutation testing:** break the fix on purpose; the test must turn red.
+  - **Characterization tests:** pin today's behavior before moving code (found the split `<think>` leak).
+  - **Telemetry integrity:** "not reported" is not 0. A fake zero is a lie in your data.
+  - **Look at the real screen:** fix 3 was invisible to every automated check and obvious in one screenshot.
+- **Next:**
+  1. Review Step 6, then commit it and tag `m1` (commands in the report).
+  2. Change the `kiritan_checker` password (Kiritan warns at every start until you do).
+  3. Back to learning: Lesson 01 (`print` → `console.log`), then the shop API.
+- **Practice task (10 min):** open `mentor/tests/m1-drills.test.js`, pick one drill, and find the line that would catch a privacy bug. Then say what you'd break in the code to prove that line works (that's a mutation test).

@@ -210,3 +210,21 @@ Notes:
 - **Changed checks:** `cloud.test.js` reads `logs/provider-usage.json` and the `provider-usage` event (was `cloud-usage.json` and a `cloud-usage` event; the same numbers: 1 request, 160 reported tokens, 999 of 1,000 left). `reliability.test.js` reads the new file, and its health-check count now checks the increase (the start-up model-list check is counted too since Step 5).
 - `logs/provider-usage.json` is Git-ignored (`.gitignore:12 mentor/logs/`).
 - Screenshot looked at: `e2e-cloud-today.png` (the 💻 Ollama line above the ☁ Groq line, same style; reported and ≈ estimated tokens labeled apart).
+
+## Step 6 (2026-11-29): release drills, 3 fixes, docs (the final M1 baseline)
+
+| Layer | Result |
+|---|---|
+| Unit total | **353 tests: 352 pass, 0 fail, 1 skipped** (the real-PostgreSQL test, run separately below) = 345 + 7 drills in `m1-drills.test.js` + 1 in `router.test.js` |
+| Window: stop / teach / smoke / voice / cloud / code / build / audit / sandbox / layout | **14 / 19 / 11 / 26 (+1 timing line) / 17 / 28 / 22 / 13 / 10 / 15 ✔**, all exit 0 |
+| **Window total** | **10 suites, 175 checks, all pass** (unchanged from Step 5: no window suite runs with Ollama down) |
+| Real VS Code | **8 ✔**, exit 0 |
+| Real database | **8 tests: 8 pass**; the password never appeared in the raw output |
+
+Notes:
+- **Two full window passes, and only the second counts.** The first (also 175/175 and 8/8, on code hash `f6c8645c…`) ran before fix 3. Fix 3 came from looking at a screenshot afterwards, so the whole baseline (unit + windows + VS Code) was run again on the final code: hash `b8e26a32…`, the same before and after the window pass. The learner's window fingerprint (`0f8de15f…`) was unchanged after every run, including the 3 screenshot launches.
+- **Mutation checks** (each restored, then the drills ran green again): fix 1 reverted → nothing-up fails at start ("Can't reach Ollama"); fix 2 reverted → it fails at the Commit coach; an unknown kind classified `general` → drill 3 fails (`cloud` instead of `local`); plain-words detection off → drill 6 fails ("typed password found in AI requests"); fix 3 reverted → drills 4 and nothing-up fail on the line text. `git diff` afterwards: `policy.js` and `privacy.js` unchanged.
+- **Controls inside the drills,** so they can't pass vacuously: drill 3 asserts that no job failed, that at least 9 AI jobs finished and that the Commit coach got a message from the local model; drill 6 asserts that at least 3 placeholders and the question marker are in the requests, and that the undo copy and `teaching.json` really exist.
+- **Screenshots looked at:** with nothing up, at 460 px and 380 px (the destination line "💻 No AI answer: Ollama isn't running (nothing sent)." on one line, 21 px tall; the Today line "· not running"; the warning-yellow ready text; no page errors); `e2e-cloud-destination.png` and `e2e-layout-380-proposal.png` (the normal texts and the Accept row unchanged).
+- **Changed checks:** none. Fix 3 only changes texts in states no earlier test covered (normal runs get exactly the old texts, as the unchanged window suites show).
+- **Measured for the docs** (plain-words detector, `scrubText`): caught "my password is …", "password: …", "api key: …"; not caught "it's … for the db", "the db uses …", "use … to log in".
