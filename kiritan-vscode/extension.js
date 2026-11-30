@@ -11,11 +11,16 @@
 // Code with me (v0.3.0): Kiritan can PROPOSE code changes. You see a before/after diff and press
 // Accept or Reject. Only this extension edits files, only after you accept, inside your workspace,
 // as one edit you can undo with Ctrl+Z. Proposals arrive on a waiting request (GET /events).
+//
+// Protocol 2 (v0.5.0, M2 Step 2): each VS Code window has its own random session id (a new one after a reload) and
+// numbers its messages, so Kiritan can tell windows apart and ignore old or repeated messages. The window also says
+// when it gains or loses focus (Kiritan uses the window you were in last), and it says so when the active file
+// becomes one that isn't shared (a secret file, an untitled file), when no editor is open, when the file was
+// deleted, and when you pause sharing. Then Kiritan forgets the previous file instead of using it.
 "use strict";
 
 const vscode = require("vscode");
 const crypto = require("node:crypto");
-const http = require("node:http");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -39,10 +44,14 @@ const PROPOSAL_SCHEME = "kiritan-proposal";
 const liveMarks = new Map();     // file -> [{ line, label, level, at }] (live comments, v0.4.0)
 let liveInfo;                    // decoration styles, created in activate()
 let liveWarn;
+let session = null;              // protocol 2: this window's random session id (made in activate)
+let channel = null;              // protocol 2: numbers state messages and sends them one at a time
 
 // ---------- Start ----------
 
 function activate(context) {
+  session = lib.newSessionId();
+  channel = lib.createStateChannel({ session, send: (route, body) => request("POST", route, body) });
   output = vscode.window.createOutputChannel("Kiritan");
   statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   statusItem.command = "kiritan.menu";
@@ -89,6 +98,11 @@ function activate(context) {
       if (active && e.uris.some((uri) => uri.toString() === active)) scheduleContext();
     }),
     vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration("kiritan")) updateStatus(); }),
+    // Protocol 2: focus changes, and files deleted or renamed (the active file may be gone), or other folders opened.
+    vscode.window.onDidChangeWindowState((state) => sendFocus(state.focused)),
+    vscode.workspace.onDidDeleteFiles(() => scheduleContext(0)),
+    vscode.workspace.onDidRenameFiles(() => scheduleContext(0)),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => scheduleContext(0)),
   );
 
   // Terminal output needs VS Code's shell integration (on by default for PowerShell and bash).
@@ -111,8 +125,12 @@ function activate(context) {
   checkConnection();
 }
 
+// When the window closes or reloads: tell Kiritan there's no editor any more (best effort, at most 1 s), so the file
+// isn't used during the minute Kiritan waits before it counts the window as gone.
 function deactivate() {
   clearTimeout(sendTimer);
+  if (!connected || !channel) return undefined;
+  return Promise.race([channel.post("/context", { state: "none" }), new Promise((resolve) => setTimeout(resolve, 1000))]);
 }
 
 const settings = () => vscode.workspace.getConfiguration("kiritan");
@@ -134,48 +152,23 @@ function readBridge() {
   }
 }
 
+// Every request carries this window's session (X-Kiritan-Session): its sign of life for Kiritan.
 function request(method, route, body, timeoutMs = 3000) {
-  const info = readBridge();
-  if (!info) return Promise.resolve({ ok: false, status: 0, body: null });
-  return new Promise((resolve) => {
-    const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
-    const req = http.request({
-      host: "127.0.0.1",
-      port: info.port,
-      path: route,
-      method,
-      timeout: timeoutMs,
-      headers: {
-        Authorization: `Bearer ${info.token}`,
-        "User-Agent": `kiritan-vscode/${VERSION} (${vscode.env.appName})`,
-        ...(data ? { "Content-Type": "application/json", "Content-Length": data.length } : {}),
-      },
-    }, (res) => {
-      let text = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk) => { text += chunk; });
-      res.on("end", () => {
-        let parsed = null;
-        try { parsed = JSON.parse(text); } catch { /* not JSON */ }
-        resolve({ ok: res.statusCode === 200, status: res.statusCode, body: parsed });
-      });
-    });
-    req.on("timeout", () => req.destroy(new Error("timeout")));
-    req.on("error", () => resolve({ ok: false, status: 0, body: null }));
-    if (data) req.write(data);
-    req.end();
-  });
+  return lib.bridgeRequest(readBridge(), method, route, body, { session, userAgent: `kiritan-vscode/${VERSION} (${vscode.env.appName})`, timeoutMs });
 }
 
 async function checkConnection() {
   const result = await request("GET", "/health");
   setConnected(result.ok);
+  if (result.ok) scheduleContext(0); // also notices a file deleted outside VS Code (only a CHANGE is ever sent)
 }
 
 function setConnected(value) {
   if (value && !connected) {
-    log("Connected to Kiritan.");
+    connected = true;
+    log(`Connected to Kiritan (protocol 2, this window's session ${session.slice(0, 8)}…).`);
     lastSentHash = ""; // send the current context again after (re)connecting
+    sendFocus(lib.initialFocus(process.env, vscode.window.state.focused));
     scheduleContext(200);
     eventSeq = -1;
     setTimeout(pollEvents, 0); // start listening for Code-with-me proposals
@@ -207,18 +200,30 @@ function scheduleContext(delayMs) {
   sendTimer = setTimeout(sendContext, wait);
 }
 
-function buildContext(editor) {
+// What Kiritan should know about the active editor right now (lib.describeEditor). A file that isn't shared is
+// never read here beyond its name: its text is only read once it's known to be shareable.
+function currentEditorState() {
+  const workspaceFolders = (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
+  if (!sharing()) return lib.describeEditor({ paused: true });
+  const editor = vscode.window.activeTextEditor;
+  if (!editor) return lib.describeEditor({ doc: null, workspaceFolders });
   const doc = editor.document;
-  const text = doc.getText();
   const maxBytes = Math.max(1, settings().get("maxFileKB", 60)) * 1024;
-  const check = lib.shareableDocument({ scheme: doc.uri.scheme, fsPath: doc.uri.fsPath, length: text.length, maxBytes });
-  if (!check.ok) return null;
+  if (!lib.shareableDocument({ scheme: doc.uri.scheme, fsPath: doc.uri.fsPath, length: 0, maxBytes }).ok) {
+    return lib.describeEditor({ doc: { scheme: doc.uri.scheme, fsPath: doc.uri.fsPath }, maxBytes, workspaceFolders });
+  }
   const sel = editor.selection;
-  return {
-    file: doc.uri.fsPath,
-    language: doc.languageId,
-    dirty: doc.isDirty,
-    content: check.tooBig ? null : text,
+  return lib.describeEditor({
+    doc: {
+      scheme: doc.uri.scheme,
+      fsPath: doc.uri.fsPath,
+      uri: doc.uri.toString(),
+      text: doc.getText(),
+      languageId: doc.languageId,
+      isDirty: doc.isDirty,
+      exists: fs.existsSync(doc.uri.fsPath), // false: deleted (or unreachable); Kiritan then keeps no content
+    },
+    maxBytes,
     cursor: { line: sel.active.line + 1, character: sel.active.character + 1 },
     selection: sel.isEmpty ? null : { startLine: sel.start.line + 1, endLine: sel.end.line + 1, text: doc.getText(sel).slice(0, 8000) },
     diagnostics: lib.summarizeDiagnostics(vscode.languages.getDiagnostics(doc.uri).map((d) => ({
@@ -228,26 +233,40 @@ function buildContext(editor) {
       source: d.source,
       code: typeof d.code === "object" && d.code !== null ? d.code.value : d.code,
     }))),
-    workspaceFolders: (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath),
-    editor: vscode.env.appName,
-  };
+    workspaceFolders,
+    appName: vscode.env.appName,
+  });
+}
+
+function describeShare(ctx) {
+  if (ctx.state === "none") return "no editor is open";
+  if (ctx.state === "unshared") return { sensitive: "a file that might contain secrets is open (not shared)", "not-a-file": "an untitled or non-file document is open (not shared)", paused: "sharing is paused" }[ctx.reason] ?? "not shared";
+  if (ctx.exists === false) return `${path.basename(ctx.file)} isn't on disk any more (deleted: not shared)`;
+  const size = ctx.content == null ? "too big, name only" : `${(ctx.content.length / 1024).toFixed(1)} KB`;
+  return `${path.basename(ctx.file)} (${size}, line ${ctx.cursor.line}, ${ctx.diagnostics.length} problem(s)${ctx.selection ? ", selection" : ""})`;
 }
 
 async function sendContext() {
-  if (!sharing()) return;
-  const editor = vscode.window.activeTextEditor;
-  if (!editor) return;
-  const ctx = buildContext(editor);
-  if (!ctx) return;
+  if (!channel) return;
+  const ctx = currentEditorState();
   const hash = lib.hashContext(ctx);
   if (hash === lastSentHash) return; // nothing changed, so nothing is sent
-  const result = await request("POST", "/context", ctx);
+  const result = await channel.post("/context", ctx);
   setConnected(result.ok || result.status >= 400);
   if (result.ok) {
     lastSentHash = hash;
-    const size = ctx.content == null ? "too big, name only" : `${(ctx.content.length / 1024).toFixed(1)} KB`;
-    log(`Shared ${path.basename(ctx.file)} (${size}, line ${ctx.cursor.line}, ${ctx.diagnostics.length} problem(s)${ctx.selection ? ", selection" : ""})`);
+    log(`Shared: ${describeShare(ctx)}${result.body?.applied === false ? ` (Kiritan ignored it: ${result.body.reason})` : ""}`);
+  } else if (result.status >= 400) {
+    log(`Kiritan refused the editor update (${result.status}): ${result.body?.error ?? "no reason given"}`);
   }
+}
+
+// Protocol 2: this window gained or lost focus. Losing focus (to Kiritan's window, say) doesn't make Kiritan forget it.
+function sendFocus(focused) {
+  if (!connected || !channel) return;
+  channel.post("/focus", focused ? { focused: true, focusAt: Date.now() } : { focused: false }).then((result) => {
+    if (result.status >= 400 && result.status !== 404) log(`Kiritan refused the focus update (${result.status}): ${result.body?.error ?? "no reason given"}`);
+  });
 }
 
 // ---------- Terminal: output of coding commands ----------
@@ -279,7 +298,7 @@ async function onCommandEnd(event) {
     exitCode: typeof event.exitCode === "number" ? event.exitCode : null,
     output: lib.cleanTerminalOutput(record.output),
   };
-  const result = await request("POST", "/terminal", body);
+  const result = await channel.post("/terminal", body);
   if (result.ok) log(`Shared terminal command: ${body.commandLine} (exit code ${body.exitCode ?? "unknown"})`);
 }
 
@@ -354,6 +373,7 @@ async function explainFunction() {
     name = symbol.name;
   }
   const code = doc.getText(new vscode.Range(start, 0, end, doc.lineAt(end).text.length));
+  await sendContext(); // M2 Step 3: Kiritan uses the shared (validated) editor state, so make it current first
   await sendCommand("explain", { ...payload, name, code: code.slice(0, 8000), startLine: start + 1 });
 }
 
@@ -373,6 +393,7 @@ async function teachCode() {
       ? doc.getText(new vscode.Range(symbol.range.start.line, 0, symbol.range.end.line, doc.lineAt(symbol.range.end.line).text.length))
       : doc.getText();
   }
+  await sendContext(); // M2 Step 3: the shared editor state is what Kiritan uses
   await sendCommand("teach", { ...payload, code: code.slice(0, 8000) });
 }
 
@@ -381,6 +402,7 @@ async function reviewFile(command) {
   if (!editor) return;
   const payload = filePayload(editor);
   if (!payload) return vscode.window.showInformationMessage("Kiritan: this file isn't shared (it might contain secrets).");
+  await sendContext(); // M2 Step 3: Kiritan reviews the shared editor state (your unsaved changes), so send it first
   await sendCommand(command, payload);
 }
 
@@ -392,18 +414,17 @@ async function startGuidedSession() {
   });
   if (!goal) return;
   const editor = vscode.window.activeTextEditor;
+  await sendContext(); // M2 Step 3: the shared editor state is what Kiritan uses
   await sendCommand("guided-session", { goal, ...(editor ? filePayload(editor) ?? {} : {}) });
 }
 
 async function toggleSharing() {
   const next = !sharing();
   await settings().update("shareContext", next, vscode.ConfigurationTarget.Global);
-  log(next ? "Sharing resumed." : "Sharing paused. Nothing is sent automatically until you resume.");
+  log(next ? "Sharing resumed." : "Sharing paused. Kiritan is told to forget the current file; nothing else is shared until you resume.");
   updateStatus();
-  if (next) {
-    lastSentHash = "";
-    scheduleContext(200);
-  }
+  lastSentHash = "";
+  scheduleContext(200); // resumed: the current file; paused: one "paused" message (no path, no content)
 }
 
 async function showMenu() {

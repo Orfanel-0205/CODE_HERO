@@ -57,8 +57,12 @@ export class Planner {
     const m = this.mentor;
     const started = Date.now();
     const model = m.activeModel();
-    const existingTree = existingRoot && m.coworker ? m.coworker.projectFiles(existingRoot, 60).join("\n") : "";
-    const messages = prompts.projectPlanMessages({ goal, existingTree, ctx: m.context(model) });
+    // M2 Step 3: the "plan" recipe attaches NOTHING but your goal: no file, editor content, terminal output or project
+    // tree. Your open project's tree needs the explicit checkbox that comes in Step 4 (D4). (Where the project is
+    // BUILT is still decided here, on this laptop; that path isn't sent.)
+    const bundle = m.contextFor("plan");
+    m.lastContext = m.describeBundle(bundle);
+    const messages = prompts.projectPlanMessages({ goal, existingTree: "", ctx: m.context(model) });
     const route = m.chooseBrain("plan", messages);
     const title = `🏗 Planning: ${goal}`.slice(0, 140);
     m.emit("job-start", { kind: "plan", title, model: m.brainLabel(route, model), brain: route.cloud ? "cloud" : "local", file: null, code: null, codeLanguage: null });

@@ -136,9 +136,12 @@ export function askMessages({ question, fileLabel, numberedCode, evidenceText = 
   const codePart = numberedCode
     ? `For context, this is ${fileSource} (${fileLabel}):\n<<<\n${numberedCode}\n>>>\n\n`
     : "";
+  // M2 Step 3: a selection that's already inside the code shown above is named by its lines, not repeated.
   const selectionPart = selection?.text
     ? `I selected ${selection.startLine ? `lines ${selection.startLine}–${selection.endLine}` : "this code"}. My question is about this part:\n<<<\n${selection.text}\n>>>\n\n`
-    : "";
+    : selection?.inFile && selection.startLine
+      ? `I selected lines ${selection.startLine}–${selection.endLine} of the code above. My question is about that part.\n\n`
+      : "";
   return [
     { role: "system", content: mentorRules(ctx) },
     {

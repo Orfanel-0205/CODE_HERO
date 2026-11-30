@@ -2,7 +2,7 @@
   "name": "kiritan-vscode",
   "displayName": "Kiritan (CODE HERO mentor)",
   "description": "Tells your local Kiritan mentor which file you're working on, your selection, VS Code's problems and failed terminal commands, and lets her propose code changes you accept or reject. It only talks to Kiritan on your computer.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "code-hero",
   "private": true,
   "license": "UNLICENSED",

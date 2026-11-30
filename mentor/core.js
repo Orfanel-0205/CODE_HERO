@@ -33,6 +33,7 @@ import {
   protectMessages, scanSecrets, scrubText, scrubDeep, registerKnownSecrets, forgetKnownSecrets, knownSecretsFromEnv, withArticle,
 } from "./privacy.js";
 import { AuditLog, defaultSecureDir, windowsAcl, WITNESS_FILE } from "./audit.js";
+import { WorkContext, RECIPES, validateFilePath, normalizeSelection, clipText } from "./workcontext.js";
 import { Sandbox, defaultSandboxRoot } from "./sandbox.js";
 import * as firewall from "./sandbox/firewall.js";
 import {
@@ -331,7 +332,6 @@ export class Mentor extends EventEmitter {
       autoReview: this.config.autoReview,
       screenWatch: false,
       busy: false,             // true while a job is running
-      lastFile: null,          // the last file you saved
       loadedModel: null,       // the model currently in memory
       installedModels: [],
       capabilities: new Map(), // model -> ["completion", "thinking", ...]
@@ -343,10 +343,24 @@ export class Mentor extends EventEmitter {
       lastTerminalSignature: null,
       lastTerminalAt: 0,
     };
-    this.editor = null;          // what VS Code says you're working on (Phase 2)
-    this.editorConnected = false;
-    this.editorSeenAt = 0;
-    this.lastTerminal = null;    // the last coding command you ran in VS Code's terminal
+    // M2 Step 1: WorkContext owns everything about what you're working on: VS Code windows and their editors, the
+    // active window, terminal runs, and the last file saved this session (D1). In memory only. `editor`,
+    // `editorConnected`, `lastTerminal` and `state.lastFile` below are thin wrappers around it (no second copy).
+    this.workContext = new WorkContext({
+      root,
+      maxFileKB: this.config.maxFileKB,
+      disconnectMs: this.config.vscode.disconnectAfterSeconds * 1000,
+      now: deps.now ?? Date.now,
+      // The code reader's facts (concepts and beginner mistakes), for JavaScript only: instant, no AI.
+      analyze: (file, code) => (typeof code === "string" && /JavaScript/.test(LANGUAGES[path.extname(file).toLowerCase()] ?? "") ? analyzeCode(code) : null),
+    });
+    Object.defineProperty(this.state, "lastFile", {
+      enumerable: true,
+      get: () => this.workContext.lastSavedFile(),
+      set: (file) => { if (file) this.workContext.noteSaved(file); else this.workContext.clearSaved(); },
+    });
+    this.editorWasConnected = false;
+    this.lastContext = null;   // M2 Step 3: what went with the last AI request (labels and sizes only, never contents)
     this.connectionTimer = null;
     this.queue = [];           // jobs waiting their turn
     this.current = null;       // { job, controller } for the running job
@@ -890,17 +904,17 @@ export class Mentor extends EventEmitter {
     return this.enqueue({ type: "ask", question: text, general: general === true, allowCloud: allowCloud === true });
   }
 
-  reviewFile(file, { reviewMode, auto = false, content, focus } = {}) {
-    return this.enqueue({ type: "review", file, reviewMode, auto, content, focus });
+  // M2 Step 3: the content is resolved when the review RUNS (WorkContext): the validated editor (unsaved changes
+  // included) or the file on disk inside CODE_HERO. A caller can't hand in a copy of its own.
+  reviewFile(file, { reviewMode, auto = false, focus } = {}) {
+    return this.enqueue({ type: "review", file, reviewMode, auto, focus });
   }
 
   reviewLast({ reviewMode } = {}) {
-    // With VS Code connected, review the file you have open (including unsaved changes).
-    const open = this.editorCodeFile();
-    if (open) return this.reviewFile(open.file, { reviewMode, content: open.content ?? undefined });
-    const file = this.state.lastFile ?? this.newestFile();
+    // The active window's code file (unsaved changes included), else the file saved this session (D1). Never a guess.
+    const file = this.currentFile({ codeOnly: true });
     if (!file) {
-      this.info("· I can't find any code files yet.", "warn");
+      this.info("· Open a file in VS Code, or save one in lessons/ or projects/, first.", "warn");
       return Promise.resolve({ id: null, status: "rejected" });
     }
     return this.reviewFile(file, { reviewMode });
@@ -1019,40 +1033,90 @@ export class Mentor extends EventEmitter {
   // The extension sends what you're working on through the bridge (bridge.js).
   // Nothing here calls the AI by itself, except explaining a FAILED terminal command.
 
-  /** Called by the bridge on every request, so the window can show "VS Code connected". */
-  noteEditorSeen(agent = "editor") {
-    this.editorSeenAt = Date.now();
-    if (!this.editorConnected) {
-      this.editorConnected = true;
-      this.emit("editor-connection", { connected: true, agent });
-      this.info("🔗 VS Code connected.", "ok");
-    }
+  // M2 Step 1: thin wrappers around WorkContext (the only copy of this state).
+  /** The active window's live editor, or null. */
+  get editor() {
+    return this.workContext.activeEditor();
+  }
+
+  /** True while the window whose context counts is connected (the legacy extension, or the active protocol-2 window). */
+  get editorConnected() {
+    return this.workContext.isConnected();
+  }
+
+  // Compatibility for code and tests written before M2: true = a sign of life from the current window, false = silence.
+  set editorConnected(value) {
+    this.workContext.simulateConnection(value);
+    this.afterContextChange(null);
+  }
+
+  /** The newest terminal run from any window (display and older callers only; context uses eligibleTerminalRun). */
+  get lastTerminal() {
+    return this.workContext.latestTerminalRun();
+  }
+
+  // What the window shows depends on the active editor: if it changed, tell the window. Also announce connection changes.
+  contextKey() {
+    const e = this.workContext.activeEditor();
+    return `${this.workContext.editorState().state}|${e ? `${e.file}|${e.updatedAt}` : ""}`;
+  }
+
+  afterContextChange(before, agent = "editor") {
+    if (before !== null && before !== this.contextKey()) this.emit("editor", this.editorSummary(true));
+    const connected = this.workContext.isConnected();
+    if (connected === this.editorWasConnected) return;
+    this.editorWasConnected = connected;
+    this.emit("editor-connection", connected ? { connected: true, agent } : { connected: false });
+    this.info(connected ? "🔗 VS Code connected." : "· VS Code disconnected.", connected ? "ok" : undefined);
+  }
+
+  /**
+   * Called by the bridge on every request (a sign of life). sessionId: the X-Kiritan-Session header of a protocol-2
+   * window, or null for the old extension. A malformed session id throws (the bridge answers 400).
+   * heartbeat: false for the state messages (/context, /focus, /terminal): there, only a message that passes every
+   * check counts as a sign of life, so a rejected message changes nothing at all.
+   */
+  noteEditorSeen(agent = "editor", sessionId = null, { heartbeat = true } = {}) {
+    const before = this.contextKey();
+    if (heartbeat) this.workContext.heartbeat(sessionId);
+    this.afterContextChange(before, agent);
     if (!this.connectionTimer) {
-      this.connectionTimer = setInterval(() => {
-        const limit = this.config.vscode.disconnectAfterSeconds * 1000;
-        if (this.editorConnected && Date.now() - this.editorSeenAt > limit) {
-          this.editorConnected = false;
-          this.emit("editor-connection", { connected: false });
-          this.info("· VS Code disconnected.");
-        }
-      }, 2000);
+      this.connectionTimer = setInterval(() => this.sweepEditors(), 2000);
       this.connectionTimer.unref?.();
     }
   }
 
-  setEditorContext(raw) {
-    const ctx = normalizeEditorContext(raw, this.config.maxFileKB);
-    // Read the code's structure (concepts and beginner mistakes): instant, no AI.
-    const isJs = /JavaScript/.test(LANGUAGES[path.extname(ctx.file).toLowerCase()] ?? "");
-    const analysis = isJs && typeof ctx.content === "string" ? analyzeCode(ctx.content) : null;
-    this.editor = { ...ctx, analysis, updatedAt: Date.now() };
-    this.emit("editor", this.editorSummary(true));
+  /** Windows silent for longer than vscode.disconnectAfterSeconds are disconnected (their editor is no longer used). */
+  sweepEditors() {
+    const before = this.contextKey();
+    this.workContext.sweep();
+    this.afterContextChange(before);
+  }
+
+  /**
+   * POST /context: the old extension's context, or a protocol-2 window's live / unshared / none state.
+   * Returns { applied, reason }. Throws ContextMessageError (status 400) for a malformed message: nothing changes.
+   */
+  setEditorContext(raw, { session = null } = {}) {
+    const before = this.contextKey();
+    const result = this.workContext.receiveContext(raw, { headerSession: session });
+    this.afterContextChange(before);
+    return result;
+  }
+
+  /** POST /focus (protocol 2): a window gained or lost focus. Returns { applied, reason, activeChanged }. */
+  receiveFocus(raw, { session = null } = {}) {
+    const before = this.contextKey();
+    const result = this.workContext.receiveFocus(raw, { headerSession: session });
+    this.afterContextChange(before);
+    return result;
   }
 
   editorSummary(withContent = false) {
     const e = this.editor;
-    if (!e) return { connected: this.editorConnected, file: null };
+    if (!e) return { connected: this.editorConnected, file: null, state: this.workContext.editorState().state };
     return {
+      state: "live",
       connected: this.editorConnected,
       file: this.label(e.file),
       language: e.language,
@@ -1066,10 +1130,12 @@ export class Mentor extends EventEmitter {
     };
   }
 
-  /** The file open in VS Code, if VS Code told us recently (30 minutes). */
+  /**
+   * The file open in the active VS Code window, while that window is connected and the file is live (M2 Step 1:
+   * no more 30-minute guess; a closed or silent window's editor is never used).
+   */
   activeEditor() {
-    if (!this.editor || Date.now() - this.editor.updatedAt > 30 * 60 * 1000) return null;
-    return this.editor;
+    return this.workContext.activeEditor();
   }
 
   /** Same, but only if it's a code file Kiritan can review. */
@@ -1089,29 +1155,117 @@ export class Mentor extends EventEmitter {
     return [path.basename(path.dirname(file)), path.basename(file)].join("/");
   }
 
-  // Reads code: what you sent, what's open in VS Code, or the saved file. Kiritan only reads
-  // files from disk inside CODE_HERO or files you have open in VS Code.
-  codeFor(file, override = null) {
-    if (typeof override === "string") return override;
-    const e = this.activeEditor();
-    if (e && e.file === file && typeof e.content === "string") return e.content;
-    if (!this.isInsideRoot(file) && !(e && e.file === file)) {
-      throw new Error("Kiritan only reads files inside CODE_HERO, or files you have open in VS Code.");
-    }
+  // ---------- M2 Step 3: context comes from WorkContext.assemble (the one place that decides) ----------
+
+  /** Reads a file from disk, only inside CODE_HERO (what WorkContext may read; anything else comes from VS Code). */
+  readOwnFile(file) {
+    if (!this.isInsideRoot(file)) throw new Error("Kiritan only reads files inside CODE_HERO, or files you have open in VS Code.");
     return fs.readFileSync(file, "utf8");
+  }
+
+  /** What a lesson check depends on besides the code itself: part of the check cache's key. */
+  checkSettings() {
+    const v = this.config.verify;
+    return { runLessonFiles: v.runLessonFiles, timeoutSeconds: v.timeoutSeconds, nodePath: v.nodePath ?? null, sandbox: this.sandboxStatus?.state ?? "unchecked", tier: this.sandboxStatus?.tier ?? null };
+  }
+
+  /** The context for one AI task (WorkContext.assemble), with this app's reader and check settings. */
+  contextFor(task, options = {}) {
+    return this.workContext.assemble(task, { read: (f) => this.readOwnFile(f), checkSettings: this.checkSettings(), ...options });
+  }
+
+  /** The file a task works on when it names none: the active window's code file, else the one saved this session (D1). */
+  currentFile({ codeOnly = true } = {}) {
+    return this.workContext.pickFile(["editor", "saved"], { codeTypes: codeOnly ? this.config.fileTypes : null, read: (f) => this.readOwnFile(f) }).file?.file ?? null;
+  }
+
+  /** The answer room a normal (not engineering) request keeps for this model (its num_predict). */
+  answerTokensFor(model) {
+    return model === this.config.seniorModel ? 2000 : 500;
+  }
+
+  /**
+   * The file a failed run's error points to ("hello.js:6"), only inside that run's workspace (WorkContext's "error"
+   * source), with its validated content. Returns { file, content, line } or null.
+   */
+  errorFileFor(run) {
+    const pointer = this.fileFromOutput(run.output, run.cwd);
+    if (!pointer) return null;
+    const picked = this.workContext.pickFile(["error"], { errorFile: pointer.file, run, read: (f) => this.readOwnFile(f) }).file;
+    return picked && typeof picked.content === "string" ? { file: picked.file, content: picked.content, line: pointer.line } : null;
+  }
+
+  /** The characters of a prompt (its fixed parts, for the budget). */
+  promptChars(messages) {
+    return messages.map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
+  }
+
+  /**
+   * The check's facts, fitted into the room the assembler kept for them, in priority order: parts[0] is the check's
+   * own result (its first line, the syntax result, plus the END of the output, where errors are), then each further
+   * part (tests, the code reader) as far as it fits. Every cut is recorded in the bundle, never silent.
+   */
+  fitEvidence(parts, bundle) {
+    let room = bundle.room.evidence;
+    const out = [];
+    const names = ["evidence", "tests", "analysis"];
+    for (const [i, text] of parts.entries()) {
+      if (!text) continue;
+      const source = names[i] ?? `facts${i}`;
+      if (text.length + 1 <= room) {
+        out.push(text);
+        room -= text.length + 1;
+        continue;
+      }
+      if (i === 0) {
+        const firstLine = text.split("\n")[0].slice(0, 300);
+        const rest = clipText(text.slice(firstLine.length), Math.max(0, room - firstLine.length - 1), { keep: "end" });
+        out.push(`${firstLine}\n${rest.text}`);
+        bundle.truncated.push({ source, originalChars: text.length, includedChars: firstLine.length + 1 + rest.includedChars, detail: "the first line and the end of the output are kept" });
+        room = 0;
+      } else {
+        const clip = clipText(text, Math.max(0, room - 1));
+        if (clip.text) out.push(clip.text);
+        bundle.truncated.push({ source, originalChars: text.length, includedChars: clip.includedChars, detail: clip.text ? "the start is kept" : "no room left: not sent" });
+        room = Math.max(0, room - clip.includedChars - 1);
+      }
+    }
+    return out.join("\n");
+  }
+
+  /**
+   * A file's current content, the way WorkContext resolves it: the active window's validated editor content, or the
+   * file on disk inside CODE_HERO. (M2 Step 3: a VS Code command's own copy of the content is never used.)
+   */
+  codeFor(file) {
+    const r = this.workContext.resolveFile(file, { read: (f) => this.readOwnFile(f) });
+    if (typeof r.content === "string") return r.content;
+    if (r.reason === "outside CODE_HERO and not the active VS Code file") throw new Error("Kiritan only reads files inside CODE_HERO, or files you have open in VS Code.");
+    if (r.file && !this.isInsideRoot(r.file)) throw new Error(`Kiritan only reads files inside CODE_HERO, or files you have open in VS Code (and this one is ${r.reason}).`);
+    throw new Error(`Kiritan can't use ${this.label(r.file ?? String(file))}: ${r.reason}.`);
   }
 
   /** A command from VS Code: ask, explain, review, full-review or guided-session. */
   handleEditorCommand(raw = {}) {
     const command = String(raw.command ?? "");
-    const file = typeof raw.file === "string" && raw.file ? path.resolve(raw.file) : (this.activeEditor()?.file ?? null);
-    const content = typeof raw.content === "string" && raw.content.length <= this.config.maxFileKB * 1024 ? raw.content : null;
+    // M2 Step 1 (P5): a command's file is checked like an editor context: absolute, and never a secret file.
+    let file = null;
+    if (typeof raw.file === "string" && raw.file) {
+      try { file = validateFilePath(raw.file); } catch (err) { return { ok: false, error: err.message }; }
+    } else {
+      file = this.activeEditor()?.file ?? null;
+    }
+    // M2 Step 3: a command's own copy of the file (raw.content) is never used: it isn't validated like protocol-2
+    // context. The content comes from the active window's validated editor, or from disk inside CODE_HERO.
+    // (Commands still name the file, and the teach/explain commands send the code you selected: that IS the request.)
     const text = (value, max) => (typeof value === "string" ? value.trim().slice(0, max) : "");
     const needsReadableFile = () => {
       if (!file) return "Open a file in VS Code first.";
-      if (content == null && !this.isInsideRoot(file) && this.activeEditor()?.file !== file) {
-        return "Kiritan needs the file's content for files outside CODE_HERO.";
+      const r = this.workContext.resolveFile(file, { read: (f) => this.readOwnFile(f) });
+      if (r.content === null && !this.isInsideRoot(file)) {
+        return "Kiritan needs the file's content for files outside CODE_HERO: make it the active file in VS Code, so its shared content can be used.";
       }
+      if (r.content === null) return `Kiritan can't use that file: ${r.reason}.`;
       return null;
     };
 
@@ -1125,26 +1279,26 @@ export class Mentor extends EventEmitter {
       case "explain": {
         const code = text(raw.code, 8000);
         if (!code) return { ok: false, error: "There's no code to explain." };
-        this.enqueue({ type: "explain", file, content, code, name: text(raw.name, 120), startLine: Number.isInteger(raw.startLine) ? raw.startLine : 1 });
+        this.enqueue({ type: "explain", file, code, name: text(raw.name, 120), startLine: Number.isInteger(raw.startLine) ? raw.startLine : 1 });
         return { ok: true };
       }
       case "review":
       case "full-review": {
         const problem = needsReadableFile();
         if (problem) return { ok: false, error: problem };
-        this.reviewFile(file, { content: content ?? undefined, reviewMode: command === "full-review" ? "engineering" : undefined });
+        this.reviewFile(file, { reviewMode: command === "full-review" ? "engineering" : undefined });
         return { ok: true };
       }
       case "guided-session": {
         const goal = text(raw.goal, 500);
         if (!goal) return { ok: false, error: "Tell Kiritan what you want to build or practice." };
         // Phase 3: a real, step-by-step Pair session (the old one-shot answer stays as a fallback).
-        if (this.teacher) this.teacher.startPair(goal, { file, content });
-        else this.enqueue({ type: "guided", goal, file, content });
+        if (this.teacher) this.teacher.startPair(goal, { file });
+        else this.enqueue({ type: "guided", goal, file });
         return { ok: true };
       }
       case "teach": {
-        const code = text(raw.code, 8000) || content || "";
+        const code = text(raw.code, 8000);
         if (!this.teacher) return { ok: false, error: "Teaching isn't available in this version." };
         const started = this.teacher.teachFromCode(code, { file, question: text(raw.question, 300) });
         return started ? { ok: true } : { ok: false, error: "I couldn't find a concept I can teach in that code yet." };
@@ -1157,7 +1311,7 @@ export class Mentor extends EventEmitter {
         const problem = needsReadableFile();
         if (problem) return { ok: false, error: problem };
         return this.coworker.request({
-          kind: command === "write-tests" ? "tests" : command, file, content,
+          kind: command === "write-tests" ? "tests" : command, file,
           instruction: text(raw.instruction, 1000), force: raw.force === true, source: "vscode",
         });
       }
@@ -1181,54 +1335,40 @@ export class Mentor extends EventEmitter {
       this.info("· VS Code isn't showing any problems right now.");
       return Promise.resolve({ id: null, status: "rejected" });
     }
-    return this.enqueue({ type: "problem", file: e.file, content: e.content, problem });
+    return this.enqueue({ type: "problem", file: e.file, problem }); // the content is assembled when it runs
   }
 
   /** A coding command finished in VS Code's terminal. Only a FAILED one with a real error gets explained. */
-  handleTerminalRun(raw = {}) {
-    const run = {
-      commandLine: typeof raw.commandLine === "string" ? raw.commandLine.slice(0, 500) : "",
-      cwd: typeof raw.cwd === "string" ? raw.cwd : "",
-      exitCode: Number.isInteger(raw.exitCode) ? raw.exitCode : null,
-      output: typeof raw.output === "string" ? raw.output.slice(-6000) : "",
-      at: Date.now(),
-    };
-    if (!run.commandLine) return;
-    this.lastTerminal = run;
+  // M2 Step 1: the run is validated and tagged with its window and workspace by WorkContext (protocol 2: by seq too).
+  // Returns { applied, reason }. A malformed protocol-2 message throws (the bridge answers 400).
+  handleTerminalRun(raw = {}, { session = null } = {}) {
+    const result = this.workContext.addTerminalRun(raw, { headerSession: session });
+    if (!result.applied) return result;
+    const { run } = result;
     this.emit("terminal", { commandLine: run.commandLine, exitCode: run.exitCode });
-    if (run.exitCode === 0 || !this.config.vscode.explainTerminalErrors) return;
+    if (run.exitCode === 0 || !this.config.vscode.explainTerminalErrors) return result;
+    // M2 Step 3 (D2): only a run Kiritan may attach is explained: the active window's, inside its own workspace.
+    if (!this.workContext.isEligibleRun(run)) return result;
     const found = findErrors(run.output.split(/\r?\n/));
-    if (!found) return;
+    if (!found) return result;
     const recentlyExplained = found.signature === this.state.lastTerminalSignature && Date.now() - this.state.lastTerminalAt < 10 * 60 * 1000;
-    if (recentlyExplained) return; // the same error again: I already explained it
+    if (recentlyExplained) return result; // the same error again: I already explained it
     this.state.lastTerminalSignature = found.signature;
     this.state.lastTerminalAt = Date.now();
     if (!this.state.autoReview) {
       this.info(`· \`${run.commandLine}\` failed. Auto-explain is paused (ask me about it any time).`);
-      return;
+      return result;
     }
     this.enqueue({ type: "terminal", auto: true, run, errorText: found.text });
+    return result;
   }
 
   // Real facts from VS Code for the AI and the fact-checker.
-  editorFacts(e) {
-    const lines = [];
-    if (e.diagnostics.length) {
-      lines.push("VS Code reports these problems in this file (real editor messages):");
-      for (const d of e.diagnostics.slice(0, 10)) {
-        lines.push(`- Line ${d.line} (${d.severity}): ${d.message}${d.source ? ` [${d.source}${d.code ? ` ${d.code}` : ""}]` : ""}`);
-      }
-    } else {
-      lines.push("VS Code shows no problems in this file (it can't see every bug).");
-    }
-    if (e.cursor?.line) lines.push(`My cursor is on line ${e.cursor.line}.`);
-    if (e.dirty) lines.push("The file has unsaved changes. The code above is what's in my editor right now.");
-    return lines.join("\n");
-  }
 
+  // M2 Step 1 (D2): only a FAILED run from the active window's workspace, at most 10 minutes old (WorkContext).
   terminalFacts() {
-    const t = this.lastTerminal;
-    if (!t || Date.now() - t.at > 10 * 60 * 1000) return "";
+    const t = this.workContext.eligibleTerminalRun();
+    if (!t) return "";
     return `My last terminal command: \`${t.commandLine}\` (exit code ${t.exitCode ?? "unknown"}). Its real output:\n${t.output.slice(-1500) || "(no output)"}`;
   }
 
@@ -1339,13 +1479,14 @@ export class Mentor extends EventEmitter {
       }
       code = fs.readFileSync(file, "utf8");
     } catch {
+      this.workContext.noteDeleted(file); // deleted or renamed: no longer the D1 file (a locked file stays)
       return; // The file was deleted or is locked.
     }
 
     const hash = hashOf(code);
     if (this.state.fileHashes.get(file) === hash) return; // Nothing really changed.
     this.state.fileHashes.set(file, hash);
-    this.state.lastFile = file;
+    this.workContext.noteSaved(file); // D1: the last file saved this session (lessons/ or projects/ only)
     this.emit("file-saved", { file, hash }); // the Teacher counts this as an attempt
 
     if (!this.state.autoReview) {
@@ -1357,14 +1498,6 @@ export class Mentor extends EventEmitter {
       return;
     }
     this.reviewFile(file, { auto: true });
-  }
-
-  newestFile() {
-    // Your own code first: test files and the exercise kit only if there's nothing else.
-    const isHelper = (file) => path.relative(this.root, file).split(path.sep).some((part) => part === "tests" || part === "_kit");
-    const files = this.listWatchedFiles();
-    files.sort((a, b) => (isHelper(a) - isHelper(b)) || (fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs));
-    return files[0] ?? null;
   }
 
   // ---------- Running jobs ----------
@@ -1397,8 +1530,7 @@ export class Mentor extends EventEmitter {
 
   /** 🧪 Run tests: runs the open (or last) file's exercise tests. No AI. */
   runTests() {
-    const open = this.editorCodeFile();
-    const file = open?.file ?? this.state.lastFile ?? this.newestFile();
+    const file = this.currentFile({ codeOnly: true }); // the active code file, else D1 (M2 Step 3: one rule for all)
     if (!file || !findExercise(file)) {
       this.info("· This file doesn't have exercise tests (yet).", "warn");
       return Promise.resolve({ id: null, status: "rejected" });
@@ -1407,7 +1539,7 @@ export class Mentor extends EventEmitter {
       type: "task",
       run: async (signal) => {
         this.emit("checking", { file: this.label(file) });
-        const code = this.codeFor(file, open?.file === file ? open.content : null);
+        const code = this.codeFor(file); // always run fresh (C3): tests never use a cached result
         const tests = await this.testsFor(file, code, signal);
         this.emitTests(file, tests);
         const r = tests.result;
@@ -1456,42 +1588,45 @@ export class Mentor extends EventEmitter {
     return evidence;
   }
 
-  async runReview({ file, reviewMode, content, focus = "" }, signal) {
-    let code;
-    try {
-      code = this.codeFor(file, content);
-    } catch (err) {
-      this.emit("job-error", { message: `Can't read ${this.label(file)}: ${err.message}` });
-      return;
-    }
+  async runReview({ file, reviewMode, focus = "", exclude = [] }, signal) {
     const mode = reviewMode ?? this.state.reviewMode;
+    const engineering = mode === "engineering";
+    const model = this.activeModel();
+    const ctx = this.context(model);
     const fileLabel = this.label(file);
     const codeLanguage = LANGUAGES[path.extname(file).toLowerCase()] ?? "code";
+    const contextTokens = engineering ? this.config.engineeringContextSize : this.config.contextSize;
+    const answerTokens = engineering ? 1600 : (model === this.config.seniorModel ? 2000 : 500);
+    const build = (numberedCode, lessonText, evidenceText) => (engineering
+      ? prompts.engineeringReviewMessages({ fileLabel, codeLanguage, numberedCode, lessonText, evidenceText, ctx })
+      : prompts.reviewMessages({ fileLabel, codeLanguage, numberedCode, lessonText, evidenceText, focus: focus ? conceptName(focus) : "", ctx }));
+    // M2 Step 3: the "review" recipe: the requested file (validated editor content or CODE_HERO's disk), its problems,
+    // the lesson text, and a FRESH check (C3: never the typed-question cache). No terminal output.
+    const bundle = this.contextFor("review", {
+      file, exclude, lessonText: this.isInsideRoot(file) ? findLesson(file, this.root) : "",
+      contextTokens, answerTokens, reserveText: this.promptChars(build("", "", "")),
+    });
+    const code = typeof bundle.file?.content === "string" ? bundle.file.content : null;
+    if (code === null) {
+      const why = bundle.excluded.find((e) => e.source.startsWith("file"))?.reason ?? (bundle.file ? "too big to share" : "it isn't available");
+      this.emit("job-error", { message: `Can't read ${fileLabel}: ${why}.` });
+      return;
+    }
     const evidence = await this.checkFile(file, signal, code);
     const tests = /JavaScript/.test(codeLanguage) ? await this.testsFor(file, code, signal) : null;
     const analysis = this.analysisFor(file, code);
-    const open = this.activeEditor();
-    const editorFacts = [
-      open && open.file === file ? this.editorFacts(open) : "",
-      tests ? describeTests(tests.result, tests.exercise) : "",
-      analysis ? describeAnalysis(analysis, conceptName) : "",
-    ].filter(Boolean).join("\n");
-    const model = this.activeModel();
-    const input = {
-      fileLabel,
-      codeLanguage,
-      numberedCode: numberLines(code),
-      lessonText: this.isInsideRoot(file) ? findLesson(file, this.root) : "",
-      evidenceText: [describeEvidence(evidence, file), editorFacts].filter(Boolean).join("\n"),
-      ctx: this.context(model),
-    };
-    const engineering = mode === "engineering";
+    const testsText = tests ? describeTests(tests.result, tests.exercise) : "";
+    const analysisText = analysis ? describeAnalysis(analysis, conceptName) : "";
+    const editorFacts = [this.bundleFacts(bundle), testsText, analysisText].filter(Boolean).join("\n");
+    // The check result first, then tests, then the code reader; VS Code's problems were budgeted on their own.
+    const evidenceText = [this.fitEvidence([describeEvidence(evidence, file), testsText, analysisText], bundle), this.bundleFacts(bundle)].filter(Boolean).join("\n");
+    this.lastContext = this.describeBundle(bundle);
     return this.talkToAI({
       title: engineering ? `Full review of ${fileLabel}` : `Reviewing ${fileLabel}`,
       kind: "review",
       reviewMode: mode,
       model,
-      messages: engineering ? prompts.engineeringReviewMessages(input) : prompts.reviewMessages({ ...input, focus: focus ? conceptName(focus) : "" }),
+      messages: build(bundle.code?.text ?? "", bundle.lesson?.text ?? "", evidenceText),
       file,
       code,
       codeLanguage,
@@ -1501,8 +1636,8 @@ export class Mentor extends EventEmitter {
       // Tests prove correctness. Without tests, the best proof is "it ran without crashing".
       proven: tests ? testsProveIt(tests.result) : undefined,
       facts: `${code}\n${rawEvidenceText(evidence)}\n${editorFacts}`,
-      contextSize: engineering ? this.config.engineeringContextSize : this.config.contextSize,
-      maxTokens: engineering ? 1600 : (model === this.config.seniorModel ? 2000 : 500),
+      contextSize: contextTokens,
+      maxTokens: answerTokens,
       codeLineLimit: engineering ? null : this.codeLimitFor(file, 3),
       secretWarnings: secretWarningsFor(code),
       signal,
@@ -1527,80 +1662,149 @@ export class Mentor extends EventEmitter {
     });
   }
 
-  async runQuestion({ question, selection = null, general = false, allowCloud = true }, signal) {
+  async runQuestion({ question, selection = null, general = false, allowCloud = true, exclude = [] }, signal) {
     if (general === true) return this.runGeneralQuestion({ question, allowCloud }, signal);
     const model = this.activeModel();
-    // The file open in VS Code wins. Without VS Code: the most recently changed file.
-    const open = this.activeEditor();
-    const file = open?.file ?? this.state.lastFile ?? this.newestFile();
-    const fileSource = open ? "the file I have open in VS Code" : "the file I changed most recently";
-    let numberedCode = "";
+    const ctx = this.context(model);
+    const answerTokens = model === this.config.seniorModel ? 2000 : 500;
+    // M2 Step 3: the "question" recipe decides (WorkContext.assemble): the active window's live file, else the file
+    // saved this session (D1); its selection; VS Code's problems; an eligible failed terminal run (D2); the lesson
+    // check, cached for typed questions only (D5, C3). It all fits the measured budget, and every cut is recorded.
+    const reserve = this.promptChars(prompts.askMessages({ question, fileLabel: "x".repeat(60), numberedCode: "", evidenceText: "", selection: null, fileSource: "the file I have open in VS Code", ctx }));
+    const bundle = this.contextFor("question", { exclude, selection, contextTokens: this.config.contextSize, answerTokens, reserveText: reserve });
+    const file = bundle.file?.file ?? null;
+    const code = typeof bundle.file?.content === "string" ? bundle.file.content : null;
+    const fileSource = bundle.file?.chosen === "editor" ? "the file I have open in VS Code" : "the file I saved most recently";
+    const factParts = [];
     let facts = question;
     let evidence = null;
-    const factParts = [];
-    if (file) {
-      try {
-        const code = this.codeFor(file);
-        numberedCode = numberLines(code);
-        evidence = await this.checkFile(file, signal, code);
-        factParts.push(describeEvidence(evidence, file));
-        const analysis = this.analysisFor(file, code);
-        if (analysis) factParts.push(describeAnalysis(analysis, conceptName));
-        facts += `\n${code}\n${rawEvidenceText(evidence)}\n${analysis ? describeAnalysis(analysis, conceptName) : ""}`;
-      } catch (err) {
-        if (signal?.aborted || ai.isAbortError(err)) throw err;
-      }
+    if (code !== null) facts += `\n${code}`;
+    if (bundle.check !== "none") {
+      evidence = await this.checkForQuestion(bundle, signal);
+      const analysis = this.analysisFor(file, code);
+      const analysisText = analysis ? describeAnalysis(analysis, conceptName) : "";
+      factParts.push(this.fitEvidence([describeEvidence(evidence, file), "", analysisText], bundle));
+      facts += `\n${rawEvidenceText(evidence)}\n${analysisText}`;
     }
-    if (open && open.file === file) {
-      const editorFacts = this.editorFacts(open);
+    const editorFacts = this.bundleFacts(bundle);
+    if (editorFacts) {
       factParts.push(editorFacts);
       facts += `\n${editorFacts}`;
     }
-    const terminal = this.terminalFacts();
+    const terminal = this.bundleTerminalFacts(bundle);
     if (terminal) {
       factParts.push(terminal);
       facts += `\n${terminal}`;
     }
-    const chosenSelection = selection ?? open?.selection ?? null;
-    if (chosenSelection?.text) facts += `\n${chosenSelection.text}`;
+    if (bundle.selection?.text) facts += `\n${bundle.selection.text}`;
+    this.lastContext = this.describeBundle(bundle);
     await this.talkToAI({
       title: `You asked: ${question}`,
       kind: "question",
       model,
       messages: prompts.askMessages({
         question,
-        fileLabel: file ? this.label(file) : "",
-        numberedCode,
+        fileLabel: file && bundle.code ? this.label(file) : "",
+        numberedCode: bundle.code?.text ?? "",
         evidenceText: factParts.filter(Boolean).join("\n\n"),
-        selection: chosenSelection,
+        selection: bundle.selection,
         fileSource,
-        ctx: this.context(model),
+        ctx,
       }),
       evidence,
       facts,
+      proven: evidence?.cached ? false : undefined, // C3: a cached check never proves anything
+      contextSize: this.config.contextSize,
+      maxTokens: answerTokens,
       codeLineLimit: this.codeLimitFor(file, 8),
       signal,
     });
   }
 
-  // "Explain this function" from VS Code: teaching, not rewriting.
-  async runExplain({ file, content, code, name, startLine }, signal) {
-    const model = this.activeModel();
-    let fileCode = "";
-    if (file) {
-      try { fileCode = this.codeFor(file, content); } catch { /* the selected code is enough */ }
+  /**
+   * The lesson check for a typed question: a remembered result for this exact content and these settings (D5), else
+   * a fresh run, which is then remembered. Only the "question" recipe gets "cached"; every other task runs fresh (C3).
+   */
+  async checkForQuestion(bundle, signal) {
+    const { file, content } = bundle.file;
+    if (bundle.check === "cached" && bundle.checkKey) {
+      const hit = this.workContext.cachedCheck(bundle.checkKey);
+      if (hit) return { ...structuredClone(hit.evidence), file: this.label(file), cached: { at: hit.at } };
     }
+    const evidence = await this.checkFile(file, signal, content);
+    if (bundle.check === "cached") this.workContext.rememberCheck(bundle.checkKey, evidence);
+    return evidence;
+  }
+
+  /** VS Code's facts about the assembled file (its problems, cursor, unsaved changes): only for a live editor file. */
+  bundleFacts(bundle) {
+    if (bundle.file?.from !== "editor") return "";
+    const lines = [];
+    const problemsWanted = RECIPES[bundle.task].sources.includes("problems") && !bundle.excluded.some((e) => e.source === "problems");
+    if (bundle.problems.length) {
+      lines.push("VS Code reports these problems in this file (real editor messages):");
+      for (const d of bundle.problems) lines.push(`- Line ${d.line} (${d.severity}): ${d.message}${d.source ? ` [${d.source}${d.code ? ` ${d.code}` : ""}]` : ""}`);
+    } else if (problemsWanted) {
+      lines.push("VS Code shows no problems in this file (it can't see every bug).");
+    }
+    if (bundle.cursor) lines.push(`My cursor is on line ${bundle.cursor}.`);
+    if (bundle.dirty) lines.push("The file has unsaved changes. The code above is what's in my editor right now.");
+    return lines.join("\n");
+  }
+
+  /** The assembled terminal run as facts for the prompt (D2: only an eligible failed run ever gets here). */
+  bundleTerminalFacts(bundle) {
+    const t = bundle.terminal;
+    if (!t) return "";
+    return `My last terminal command: \`${t.run.commandLine}\` (exit code ${t.run.exitCode ?? "unknown"}). Its real output:\n${t.output || "(no output)"}`;
+  }
+
+  /** What went with the last request, as labels and sizes only (never contents): for tests and the Step 4 inspector. */
+  describeBundle(bundle) {
+    return {
+      task: bundle.task,
+      file: bundle.file ? { label: this.label(bundle.file.file), from: bundle.file.from ?? null, chosen: bundle.file.chosen } : null,
+      included: [...bundle.included],
+      excluded: bundle.excluded.map((e) => ({ ...e })),
+      truncated: bundle.truncated.map((e) => ({ ...e })),
+      check: bundle.check,
+      budget: { ...bundle.budget },
+    };
+  }
+
+  // "Explain this function" from VS Code: teaching, not rewriting.
+  async runExplain({ file, code, name, startLine }, signal) {
+    const model = this.activeModel();
+    const ctx = this.context(model);
+    const answerTokens = model === this.config.seniorModel ? 2000 : 500;
+    const endLine = startLine + String(code).split(/\r?\n/).length - 1;
+    // M2 Step 3: the "explain" recipe: the selected code (it IS the request). The file only shows where it's from, and
+    // only if the code really is part of it (the validated editor content, or CODE_HERO's disk). No terminal output.
+    const bundle = this.contextFor("explain", {
+      file, selection: { text: code, startLine, endLine },
+      contextTokens: this.config.contextSize, answerTokens,
+      reserveText: this.promptChars(prompts.explainCodeMessages({ name, numberedCode: "", fileLabel: file ? this.label(file) : "", ctx })),
+    });
+    const shown = bundle.selection?.text ?? "";
+    if (!shown) {
+      this.info("· There's no code to explain.", "warn");
+      return;
+    }
+    const fileCode = typeof bundle.file?.content === "string" ? bundle.file.content : "";
+    this.lastContext = this.describeBundle(bundle);
     await this.talkToAI({
       title: `Explaining ${name || "the selected code"}`,
       kind: "explain",
       model,
-      messages: prompts.explainCodeMessages({ name, numberedCode: numberLines(code, startLine), fileLabel: file ? this.label(file) : "", ctx: this.context(model) }),
-      file: fileCode ? file : null,
+      messages: prompts.explainCodeMessages({ name, numberedCode: numberLines(shown, startLine), fileLabel: bundle.file ? this.label(bundle.file.file) : "", ctx }),
+      file: fileCode ? bundle.file.file : null,
       code: fileCode || null,
-      codeLanguage: file ? LANGUAGES[path.extname(file).toLowerCase()] ?? "code" : null,
+      codeLanguage: bundle.file ? LANGUAGES[path.extname(bundle.file.file).toLowerCase()] ?? "code" : null,
       fixLine: startLine,
       facts: `${code}\n${fileCode}`,
-      codeLineLimit: this.codeLimitFor(file, 3),
+      contextSize: this.config.contextSize,
+      maxTokens: answerTokens,
+      codeLineLimit: this.codeLimitFor(bundle.file?.file ?? null, 3),
       signal,
     });
   }
@@ -1608,11 +1812,22 @@ export class Mentor extends EventEmitter {
   // A coding command failed in VS Code's terminal: explain the REAL output.
   async runTerminalExplain({ run, errorText }, signal) {
     const model = this.activeModel();
+    const ctx = this.context(model);
+    const answerTokens = model === this.config.seniorModel ? 2000 : 500;
     const pointer = this.fileFromOutput(run.output, run.cwd);
-    let code = "";
-    if (pointer) {
-      try { code = this.codeFor(pointer.file); } catch { /* explain from the output alone */ }
+    // M2 Step 3: the "terminal" recipe: this run, only while it's still eligible (D2: the active window, its own
+    // workspace, at most 10 minutes old, failed), plus the file its error points to (inside that run's workspace).
+    const bundle = this.contextFor("terminal", {
+      run, errorFile: pointer?.file ?? null, center: pointer?.line ? [pointer.line, pointer.line] : null,
+      contextTokens: this.config.contextSize, answerTokens,
+      reserveText: this.promptChars(prompts.terminalExplainMessages({ commandLine: run.commandLine, exitCode: run.exitCode, output: "", errorText, fileLabel: pointer ? this.label(pointer.file) : "", numberedCode: "", ctx })),
+    });
+    if (!bundle.terminal) {
+      this.info(`· \`${run.commandLine}\` failed, but it isn't from the VS Code window you're in now (or it's more than 10 minutes old), so I'm not explaining it.`);
+      return;
     }
+    const code = bundle.code ? bundle.file.content : "";
+    this.lastContext = this.describeBundle(bundle);
     await this.talkToAI({
       title: `Your command failed: ${run.commandLine}`,
       kind: "terminal",
@@ -1620,18 +1835,20 @@ export class Mentor extends EventEmitter {
       messages: prompts.terminalExplainMessages({
         commandLine: run.commandLine,
         exitCode: run.exitCode,
-        output: run.output.slice(-3000),
+        output: bundle.terminal.output,
         errorText,
-        fileLabel: pointer && code ? this.label(pointer.file) : "",
-        numberedCode: code ? numberLines(code) : "",
-        ctx: this.context(model),
+        fileLabel: code ? this.label(bundle.file.file) : "",
+        numberedCode: bundle.code?.text ?? "",
+        ctx,
       }),
-      file: code ? pointer.file : null,
+      file: code ? bundle.file.file : null,
       code: code || null,
-      codeLanguage: code ? LANGUAGES[path.extname(pointer.file).toLowerCase()] ?? "code" : null,
-      fixLine: pointer?.line ?? null,
+      codeLanguage: code ? LANGUAGES[path.extname(bundle.file.file).toLowerCase()] ?? "code" : null,
+      fixLine: code ? pointer?.line ?? null : null,
       facts: `${run.commandLine}\n${run.output}\n${code}`,
-      codeLineLimit: this.codeLimitFor(pointer?.file ?? null, 3),
+      contextSize: this.config.contextSize,
+      maxTokens: answerTokens,
+      codeLineLimit: this.codeLimitFor(code ? bundle.file.file : null, 3),
       signal,
     });
   }
@@ -1649,37 +1866,58 @@ export class Mentor extends EventEmitter {
   }
 
   // A guided session (preview): understand the goal, plan small steps, and let YOU write step 1.
-  async runGuided({ goal, file, content }, signal) {
+  async runGuided({ goal, file }, signal) {
     const model = this.activeModel();
-    let code = "";
-    if (file) {
-      try { code = this.codeFor(file, content); } catch { /* start from the goal alone */ }
-    }
+    const ctx = this.context(model);
+    const answerTokens = model === this.config.seniorModel ? 2000 : 500;
+    // M2 Step 3: the "guided" recipe: the goal, plus the requested file's window if there is one.
+    const bundle = this.contextFor("guided", {
+      file, contextTokens: this.config.contextSize, answerTokens,
+      reserveText: this.promptChars(prompts.guidedSessionMessages({ goal, fileLabel: file ? this.label(file) : "", numberedCode: "", ctx })),
+    });
+    const code = bundle.code ? bundle.file.content : "";
+    this.lastContext = this.describeBundle(bundle);
     await this.talkToAI({
       title: `Guided session: ${goal}`,
       kind: "guided",
       model,
-      messages: prompts.guidedSessionMessages({ goal, fileLabel: code ? this.label(file) : "", numberedCode: code ? numberLines(code) : "", ctx: this.context(model) }),
+      messages: prompts.guidedSessionMessages({ goal, fileLabel: code ? this.label(bundle.file.file) : "", numberedCode: bundle.code?.text ?? "", ctx }),
       facts: `${goal}\n${code}`,
+      contextSize: this.config.contextSize,
+      maxTokens: answerTokens,
       codeLineLimit: 3, // guided sessions always keep the important code for you to write
       signal,
     });
   }
 
   // The 💡 Explain button: explain a real VS Code problem message.
-  async runProblem({ file, content, problem }, signal) {
+  async runProblem({ file, problem }, signal) {
     const model = this.activeModel();
-    const code = this.codeFor(file, content);
+    const ctx = this.context(model);
+    const answerTokens = model === this.config.seniorModel ? 2000 : 500;
+    // M2 Step 3: the "problem" recipe: that problem (only while VS Code still reports it) and the file around its line.
+    const bundle = this.contextFor("problem", {
+      file, problem, contextTokens: this.config.contextSize, answerTokens,
+      reserveText: this.promptChars(prompts.problemMessages({ problem, fileLabel: this.label(file), numberedCode: "", ctx })),
+    });
+    if (!bundle.problems.length) {
+      this.info("· VS Code doesn't show that problem any more.");
+      return;
+    }
+    const code = typeof bundle.file?.content === "string" ? bundle.file.content : "";
+    this.lastContext = this.describeBundle(bundle);
     await this.talkToAI({
       title: `VS Code problem on line ${problem.line}`,
       kind: "problem",
       model,
-      messages: prompts.problemMessages({ problem, fileLabel: this.label(file), numberedCode: numberLines(code), ctx: this.context(model) }),
+      messages: prompts.problemMessages({ problem, fileLabel: this.label(file), numberedCode: bundle.code?.text ?? "", ctx }),
       file,
-      code,
+      code: code || null,
       codeLanguage: LANGUAGES[path.extname(file).toLowerCase()] ?? "code",
       fixLine: problem.line,
       facts: `${code}\n${problem.message}`,
+      contextSize: this.config.contextSize,
+      maxTokens: answerTokens,
       codeLineLimit: this.codeLimitFor(file, 3),
       signal,
     });
@@ -2215,39 +2453,7 @@ export function numberLines(code, startAt = 1) {
   return shown.join("\n");
 }
 
-// Never trust input blindly, even from our own extension: check every field's type and size.
-function normalizeEditorContext(raw, maxFileKB) {
-  if (!raw || typeof raw.file !== "string" || !raw.file) throw new Error("The editor context needs a file.");
-  const text = (value, max) => (typeof value === "string" ? value.slice(0, max) : "");
-  const whole = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
-  const content = typeof raw.content === "string" && raw.content.length <= maxFileKB * 1024 ? raw.content : null;
-  const diagnostics = Array.isArray(raw.diagnostics)
-    ? raw.diagnostics.slice(0, 50).map((d) => ({
-      line: whole(d?.line),
-      severity: d?.severity === "error" ? "error" : "warning",
-      message: text(d?.message, 400),
-      source: text(d?.source, 40),
-      code: text(d?.code == null ? "" : String(d.code), 40),
-    })).filter((d) => d.line && d.message)
-    : [];
-  return {
-    file: path.resolve(raw.file),
-    language: text(raw.language, 40),
-    dirty: Boolean(raw.dirty),
-    content,
-    cursor: raw.cursor ? { line: whole(raw.cursor.line), character: whole(raw.cursor.character) } : null,
-    selection: normalizeSelection(raw.selection),
-    diagnostics,
-    workspaceFolders: Array.isArray(raw.workspaceFolders) ? raw.workspaceFolders.slice(0, 10).map((f) => text(f, 500)) : [],
-    editorName: text(raw.editor, 60),
-  };
-}
-
-function normalizeSelection(selection) {
-  if (!selection || typeof selection.text !== "string" || !selection.text.trim()) return null;
-  const whole = (value) => (Number.isInteger(value) && value > 0 ? value : null);
-  return { startLine: whole(selection.startLine), endLine: whole(selection.endLine), text: selection.text.slice(0, 8000) };
-}
+// (M2 Step 1: editor messages are validated in workcontext.js, the one place that receives them.)
 
 // Finds the LESSON.md for this file (in its folder or a parent folder), so the AI knows the task.
 function findLesson(file, root) {

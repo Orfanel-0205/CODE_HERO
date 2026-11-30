@@ -19,6 +19,10 @@ It only talks to Kiritan on your own computer (127.0.0.1). Nothing goes to the i
 
 The **Kiritan** output panel logs every share, so you can always check what was sent.
 
+**Kiritan forgets the previous file (v0.5.0).** When you switch to a file that isn't shared (a secret file, an untitled file), close every editor, delete the open file, or pause sharing, the extension says so, with **no path and no content**. Kiritan then stops using the file you had before. Before 0.5.0, nothing was sent in those cases, so the old file stayed in use. When the window closes, it says there's no editor any more.
+
+**Several VS Code windows (v0.5.0).** Each window has its own random session id (a new one after a reload) and numbers its messages, so Kiritan tells windows apart and ignores old or repeated messages. Each window also says when it gains or loses focus. Kiritan uses the window you were in last; clicking into Kiritan's own window doesn't change that. When that window closes, Kiritan uses no file until you click into a VS Code window.
+
 ## Commands
 
 Open them from the status bar button (**🤖 Kiritan**, bottom right), the right-click menu, or the Command Palette (Ctrl+Shift+P → "Kiritan").
@@ -31,7 +35,7 @@ Open them from the status bar button (**🤖 Kiritan**, bottom right), the right
 | **Review this file** | A review in her current mode (Learning = hints) |
 | **Full engineering review (A–F)** | The complete senior review with improved code, in any mode |
 | **Start a guided session** | Say what you want to build. Kiritan opens **Pair mode**: small steps, you write each one, she checks, and you click Next. In an exercise file, the lesson's steps and tests are used. |
-| **Pause / resume sharing** | Stops all automatic sharing. Commands you click still send what you chose. |
+| **Pause / resume sharing** | Stops all automatic sharing (Kiritan is told once to forget the current file, with no path or content). Commands you click still send what you chose. |
 | **Fix this** (also the 💡 lightbulb on a red underline) | Kiritan writes a fix. A before/after diff opens with **Accept / Reject**. (v0.3.0) |
 | **Write this for me** | Writes what your selection or the comment at your cursor describes (or asks you what to write). (v0.3.0) |
 | **Write tests for this file** | Writes `node:test` tests in a new file, after running them in a temporary copy. (v0.3.0) |
@@ -56,13 +60,15 @@ The status bar shows 🤖 when connected, a disconnected icon when Kiritan isn't
 
 Kiritan writes `~/.code-hero/bridge.json` (a port and a secret token) when she starts. The extension reads it and sends requests to `127.0.0.1` with that token. Kiritan refuses requests from web browsers, requests without the token, and oversized requests. For Code with me, the extension keeps one waiting request open (`GET /events`) to receive proposals, and reports your decision with `POST /proposal`. Kiritan never connects to VS Code on her own.
 
+**Protocol 2 (v0.5.0).** Every request carries the window's session id (`X-Kiritan-Session`). The editor, focus and terminal messages also carry `protocol: 2`, the session and a number (`seq`), and they're sent one at a time, so they arrive in order. Kiritan checks each shared file before using it: the `file://` URI must name exactly that path, and the content must match its SHA-256 and size. The selection and cursor must also be inside the content. The older 0.4.0 extension keeps working with this Kiritan until a 0.5.0 window connects; after that it's ignored until Kiritan restarts.
+
 ## Install (local, no marketplace)
 
 From the `kiritan-vscode` folder:
 
 ```
 node scripts/package.mjs
-code --install-extension dist/kiritan-vscode-0.4.0.vsix --force
+code --install-extension dist/kiritan-vscode-0.5.0.vsix --force
 ```
 Then reload VS Code once (Ctrl+Shift+P → "Developer: Reload Window").
 

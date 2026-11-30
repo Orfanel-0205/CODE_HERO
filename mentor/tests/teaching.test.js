@@ -86,6 +86,7 @@ test("Teach mode: all 8 steps; only step 5 uses the AI; the quiz is graded by co
 
 test("hint ladder on an exercise: hand-written hints, NO AI call, and the solution waits for an attempt", async (t) => {
   const { teacher, mentor, idle, chats, scores } = await setup(t);
+  mentor.state.lastFile = scores; // D1 (M2 Step 1): saved this session, so its tests are the ones to run
   await mentor.runTests();
   await idle();
   let problem = teacher.snapshot().problem;

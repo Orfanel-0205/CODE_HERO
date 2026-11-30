@@ -99,12 +99,24 @@ export async function verifyFile(file, { root, runLessonFiles = true, timeoutMs 
 
 /** True only when a check showed the code runs without errors (and the sandbox blocked nothing). */
 export function provedWorking(evidence) {
-  return Boolean(evidence?.run?.ok && !evidence.run.denials?.length);
+  // M2 Step 3 (C3): a cached check never proves anything (a content hash doesn't prove the environment is unchanged).
+  return Boolean(!evidence?.cached && evidence?.run?.ok && !evidence.run.denials?.length);
+}
+
+/** "14:02": when a cached check (M2 Step 3, D5) originally ran, in local time. */
+export function checkedAtLabel(at) {
+  const d = new Date(at);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 /** A short summary for the window: { status, headline }. Runs say they were reported by the sandboxed run. */
 export function summarizeEvidence(evidence) {
   if (!evidence) return null;
+  // M2 Step 3 (C3): a cached result says so, and when it ran; it's never presented as a fresh check.
+  if (evidence.cached) {
+    const summary = summarizeEvidence({ ...evidence, cached: null });
+    return { ...summary, cached: true, headline: `${summary.headline} · cached from ${checkedAtLabel(evidence.cached.at)} (content unchanged since)` };
+  }
   if (!evidence.checked) return { status: "unchecked", headline: evidence.note };
   const tag = evidence.unsaved ? " · unsaved changes" : "";
   const ran = ` · ${SANDBOX_LABEL}`;
@@ -121,6 +133,9 @@ export function summarizeEvidence(evidence) {
 /** The evidence as plain text, for the AI's prompt. */
 export function describeEvidence(evidence, file) {
   if (!evidence) return "Not checked.";
+  if (evidence.cached) {
+    return `Cached check from ${checkedAtLabel(evidence.cached.at)}: this exact content was checked then and hasn't changed since. It was NOT run again now.\n${describeEvidence({ ...evidence, cached: null }, file)}`;
+  }
   if (!evidence.checked) return evidence.note;
   const name = path.basename(file);
   const lines = [];

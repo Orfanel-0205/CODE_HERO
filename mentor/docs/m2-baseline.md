@@ -7,8 +7,8 @@ Numbers for M2 "Live Context v2" ([m2-plan.md](m2-plan.md)). Every number here w
 | Layer | Command (from `mentor/`) |
 |---|---|
 | Unit | `npm test` (fakes only; the network guard is loaded with `--import`) |
-| Window suites (10) | each `tests/e2e/<name>.e2e.mjs`, one at a time (Kiritan closed): stop, teach, smoke, voice, cloud, code, build, audit, sandbox, layout |
-| Real VS Code | `node tests/e2e/vscode.e2e.mjs` |
+| Window suites (11) | each `tests/e2e/<name>.e2e.mjs`, one at a time (Kiritan closed): stop, teach, smoke, voice, cloud, code, build, audit, sandbox, layout, cleanup |
+| Real VS Code | `node tests/e2e/vscode.e2e.mjs` (**on hold since 2026-11-30:** its dedicated instance writes the learner's real `~/.vscode/argv.json`; see Step 1) |
 | Real database | `tests/db.test.js` with `MENTOR_TEST_DATABASE_URL` from `mentor/.env`, password hidden in the output |
 | Audit chain | `npm run audit:verify` (read-only) |
 
@@ -181,7 +181,7 @@ Notes:
   - The only events were Electron's `lockfile`: 36, which is 18 launches.
   - **Zero events** for `~/.code-hero/bridge.json` (before: 4 writes per pass), `mentor/cache`, `mentor/logs`, `%APPDATA%\CODE_HERO` and `%LOCALAPPDATA%\CODE_HERO`.
   - The snapshots of those locations are unchanged since before the first isolation run.
-  - The learner's `~/.vscode/argv.json` and installed extensions are unchanged.
+  - The learner's `~/.vscode/argv.json` and installed extensions are unchanged. **Corrected on 2026-11-30:** that was true for this pass only because an earlier test run had already written `argv.json`. The dedicated instance does write it (see Step 1, "Found during Step 1").
   - No Electron, voice-engine or test VS Code process and no test temp folder was left.
   - The code hashes (app, tests, extension) were the same before and after, and the window fingerprint is unchanged.
 - **Red checks** (each restored, verified by hash):
@@ -198,3 +198,265 @@ Notes:
   - (b) During one focused run the watcher saw two **access-time** events (Windows tracks access times here: `DisableLastAccess = 2`) with no write: `mentor/cache/sandbox-firewall.json`, read by the sandbox's firewall check by design, and one directory read of `mentor/logs/audit` when a vscode run ended, by an **unidentified** process. Git was then turned off in the test instance. No such event happened during the full pass.
   - (c) The stage "audio playing" is the browser's real start of sound. The stop suite stops speech right after `play()`, so its first answer has none.
 - **Not verified:** a real console Ctrl+C (the cleanup suite prints this as a note, not a check).
+
+## Step 1 (2026-11-30): `workcontext.js` in core (not committed)
+
+| Layer | Result |
+|---|---|
+| Unit total | **442 tests: 441 pass, 0 fail, 1 skipped** = 381 + 48 (`workcontext.test.js`) + 13 (`workcontext-bridge.test.js`). `m2-characterization.test.js` still has 16 tests |
+| Window, first pass | stop **10 ✔ 1 ✖** (D1: its Full review relied on the newest-file fallback, below); teach 19; smoke 15; voice 29 (+1 timing line); cloud 17; code 28; build 25; audit 13; sandbox 10; layout 15; cleanup 6 |
+| **Window, re-run** (stop fixed) | **stop 19 / teach 19 / smoke 15 / voice 29 (+1 timing line) / cloud 17 / code 28 / build 25 / audit 13 / sandbox 10 / layout 15 / cleanup 6 ✔, all exit 0: 11 suites, 196 checks** (= 195 + the new stop check) |
+| Real VS Code (dedicated instance) | **15 ✔**, exit 0 (first pass). **Not re-run:** it writes the learner's real `argv.json` (finding a, below) |
+| Real database | **8 tests: 8 pass**; the password never appeared in the raw output |
+| Audit chain (the learner's real log) | **18 records**, signed and chained; the anchor matches #18 (after both passes) |
+
+Notes:
+- **The code was fixed for each pass (hashes):**
+  - First pass: of 146 files (app, tests, extension, docs), only `README.md` and `docs/m2-plan.md` changed (the app doesn't load them), plus `tests/e2e/stop.e2e.mjs`, edited after that suite had run.
+  - Re-run: 128 of 128 code files unchanged.
+- **Real data, watched live during both passes:**
+  - Only Electron's `lockfile` changed (36 and 34 events).
+  - Zero events in `~/.code-hero`, `mentor/cache`, `mentor/logs`, `%APPDATA%\CODE_HERO` and `%LOCALAPPDATA%\CODE_HERO`; their snapshots are unchanged.
+  - The window's web storage and the installed VS Code extensions are unchanged.
+  - The `_e2e-stop` fixture was removed; `_e2e-vscode-mwzmll5b` is kept.
+  - Battery 71–72%, on AC power.
+- **Red checks** (6 deliberate breaks; each restored, and the three files were verified by hash afterwards):
+
+| Break | Tests that turned red (unit + bridge) |
+|---|---|
+| No seq comparison | R1 (both), plus R2, R5, R6, R8, eviction replay, selection lineage, bridge D2: 12 |
+| One seq counter across sessions | R5 (both), plus R6, R7, R9, the focus-order tests and the other-window terminal test: 13 |
+| Losing focus clears the active window | R7 (both): 2 |
+| Legacy allowed whenever no protocol-2 window is connected | L2, bridge L1–L3: 2 |
+| No server-side secret-file check | the unit, bridge and characterization (P5) secret tests: 3 |
+| Header heartbeat before validation on the state routes | bridge R10 and "a refused message creates no window": 2 |
+
+### Changed checks (Step 1)
+- `m2-characterization.test.js`:
+  - **Rewritten as "M2 Step 1 (Pn …)", each with a control:** P1 (a silent window's editor isn't used), P2 (no 30-minute rule), P4 (half-protocol → 400; legacy still arrival order), P5 (`.env` and relative paths → 400, nothing changes), P6 (no disk read outside CODE_HERO), P7 (only a failed run from the active workspace), P8 (Debug: no run older than 10 minutes; the pairing with the error's file stays CHARACTERIZATION for Step 3), P9 (no newest file).
+  - **Still CHARACTERIZATION, reworded:** P10 (uses `lastSavedFile()` instead of `newestFile()`, plus a workspace so the run is eligible), P11 (sends `workspaceFolders`, so the run is still attached), P14 (legacy `exists: null`), P15 (legacy only).
+- `core.test.js` ×3, `teaching.test.js` ×1, `policy.test.js` (setup only; assertions unchanged): they relied on the newest-file fallback, so they now simulate a save this session (`mentor.state.lastFile = file`).
+- `tests/e2e/stop.e2e.mjs`: saves `lessons/_e2e-stop/hello.js` (with a per-run marker) before Full review, and gets one new check: "Full review reviewed the file saved this session (D1)". 18 → 19.
+
+### Found during Step 1
+- **(a) The dedicated test VS Code writes the learner's REAL `~/.vscode/argv.json`.** This is a pre-existing gap from the bridge-isolation follow-up, not from Step 1, and it is not fixed yet (waiting for the learner's decision).
+  - **Measured:** `argv.json` went from 798 to 799 bytes at 11:14:07, 2 s after the dedicated instance launched (the VS Code suite ran 11:14:05–11:14:24). Earlier writes: 2026-11-29 21:50 (799 bytes, during that evening's dedicated-instance runs) and 2026-11-30 10:31 (798 bytes, when no test was running).
+  - **The code** (read-only, in the installed VS Code's `mainImpl.js`): on every start, `updateCrashReporterEnablement` reads `argv.json` and, if `"enable-crash-reporter"` differs from what that instance's telemetry setting implies, rewrites it. `argv.json` lives in `~/.vscode`, which `--user-data-dir` doesn't move; the test settings set telemetry "off". *(Corrected 2026-11-30: an earlier version of this note guessed the file's previous content and the effect on the learner's VS Code. Neither was verified, so both were removed. The file's content is never read.)*
+  - **Effect:** a write to the learner's real `argv.json` (size 798 → 799 bytes). Nothing was opened in the learner's VS Code, and no code or context left the laptop.
+  - **Why the earlier "unchanged" check missed it:** its "before" snapshot was taken after an earlier run had already written `false`.
+  - **Fixed by the approved follow-up**, below: a portable copy of VS Code just for tests. *(The first idea, matching the telemetry level, was rejected: it would need reading `argv.json`, and the jump-list and Recent code paths would still run.)*
+- (b) Before D1, the stop suite's Full review reviewed whichever of the learner's real lesson files was newest (finding P9, inside a test).
+- (c) The new tests found two bugs in Step 1's own code before the step was finished: `state: null` was treated as "live" (now 400), and two terminal runs in the same millisecond were ordered by window order (now a receive counter decides).
+- (d) Pre-existing, not fixed: `tests/bridge.test.js` leaves one empty `kiritan-bridge-*` folder in the system temp folder per test (14 per `npm test`; 1,110 have accumulated). The new tests leave none.
+
+## VS Code test isolation follow-up (2026-11-30, Phases A + B, approved separately; not committed)
+
+**Investigation** (read-only, in the installed VS Code 1.148.0's own code; nothing launched):
+- Where `argv.json` lives: `$VSCODE_PORTABLE/argv.json`, else `<home>/.vscode/argv.json` (both in the start-up code and in the main process). VS Code creates it there if it's missing.
+- Portable mode needs a product.json with no `"target"`. The installed copy has `"target": "user"`, so VS Code deletes `VSCODE_PORTABLE`.
+- Guarded by `isPortable` (skipped by a portable copy): Windows Recent items (add/clear), the taskbar jump list, the `vscode://` handler, a separate taskbar id (`….Portable`), logs and temp.
+- Observed, read-only metadata:
+  - a jump-list file was written at 11:14:10, during the old instance's run. Which app it belongs to wasn't verified;
+  - the `vscode://` registry key was last written 2026-06-09, so it wasn't rewritten;
+  - the learner's Recent items hold 20 `_e2e-vscode-*` folder shortcuts from 2026-11-28 06:40 to 2026-11-29 21:27, the `code -r` era. They are left untouched, by decision.
+
+**Phase A: the setup** (`npm run setup:vscode-test`; a dry run unless `--yes`).
+- Pinned to version 1.148.0 and commit `661626d0e72f97806550790a98fb87116c9db825`, the same as the installed VS Code.
+- The dry run fetched only the 425-byte release details and a `HEAD` request (a guard recorded 0 program starts). It reported:
+  - the ZIP is 405.7 MB, with published SHA-256 `56ee0e1f…abc7`;
+  - the destination is `mentor\tools\vscode-test\1.148.0`.
+- **First install: every check passed, but the final folder move failed with `EPERM`.** That was most likely Windows (antivirus) still holding a new file; not proven. Everything was cleaned up.
+- After the learner's approval, a 30 s retry was added (only for EPERM/EACCES/EBUSY; the old copy is put back if a replace fails), with 2 tests.
+- **Second install: succeeded.** It waited about 0.5 s for the move. The install started exactly 2 programs, `tar.exe` and PowerShell (`Get-AuthenticodeSignature`). The ZIP held 3,300 files, 1,141.3 MB unpacked.
+- **Independent verification afterwards:**
+  - the recorded SHA-256 equals Microsoft's published value, fetched again;
+  - `product.json` has 1.148.0, the pinned commit, quality stable and no `"target"`;
+  - all 10 core files match the checksums in `product.json`;
+  - `Code.exe` has a Valid signature from "CN=Microsoft Corporation, O=Microsoft Corporation";
+  - `data\` is empty;
+  - 3,301 files (3,300 plus the marker), with no links;
+  - `code.cmd` starts `"%~dp0..\Code.exe"`;
+  - its file ID differs from the installed `Code.exe`.
+  - No runtime code registers the `appx` package.
+
+**Phase B: the launcher** (`tests/e2e/vscode-instance.mjs`) and the monitor (`tests/e2e/normal-vscode.mjs`): described in CLAUDE.md, M2, "The fix".
+
+| Layer | Result |
+|---|---|
+| `tests/setup-vscode-test.test.js` | **23 pass** (21 + the 2 retry tests) |
+| `tests/vscode-launcher.test.js` | **25 pass**, including a read-only check of the real copy (files, marker, product.json, signature) |
+| Unit total | **490 tests: 489 pass, 0 fail, 1 skipped** |
+| Deliberate breaks, setup | no SHA-256 check, no ZIP-name check, `"target"` accepted, no overwrite guard: each red; restored by hash |
+| Deliberate breaks, launcher | no `argv.json` wait (3 fail-closed tests red); no `VSCODE_PORTABLE` (8 red); inherited `VSCODE_*` kept (the session's own variables made every start refuse); no "must be the portable copy" check (the wrong-path test red); restored by hash |
+| Real VS Code suite with the new launcher | **Not run yet.** The learner's normal VS Code (18 processes) was running: it hosts this Claude Code session. Step 5.2 of the approved procedure requires it closed |
+
+**Guaranteed by code (unit-tested; checked before every launch):**
+- only the verified copy is started, with no other program and no fallback;
+- every data path and the home folder are inside the run's temp folder, and none at or inside the learner's `.vscode`, `%APPDATA%\Code` or a VS Code install;
+- no inherited VS Code or Electron variables;
+- the TEST bridge file only;
+- **fail closed:** no `argv.json` in the run's `portable/` within 20 s means the process tree is killed and the run fails.
+
+**By construction** (VS Code 1.148.0's code, enforced by the pinned commit): a portable instance puts `argv.json` in `VSCODE_PORTABLE` and skips Recent items, jump lists and the `vscode://` handler.
+
+**Observations only** (per run, metadata): the real `argv.json` size and time; change notifications in `~/.vscode`; the extensions, fixture-named Recent items and jump-list files; `%APPDATA%\Code`.
+
+**Unresolved limitation:** nothing enforces this at the operating-system level. The test VS Code runs as the learner's Windows user.
+
+*(Afterwards, the learner ran the real VS Code suite with the new launcher themselves and reported it passing, with every normal-user location unchanged.)*
+
+## Step 2 (2026-11-30): extension 0.5.0, protocol 2 (not committed)
+
+| Layer | Result |
+|---|---|
+| Unit total | **519 tests: 518 pass, 0 fail, 1 skipped** = 490 + 7 (`workcontext.test.js`, Step 2 provenance) + 10 (`kiritan-vscode/test/lib.test.js`) + 12 (`tests/extension-protocol.test.js`, the extension's own lib against the real bridge) |
+| Window: stop / teach / smoke / voice / cloud / code / build / audit / sandbox / layout / cleanup | **19 / 19 / 15 / 29 (+1 timing line) / 17 / 28 / 25 / 13 / 10 / 15 / 6 ✔, all exit 0: 11 suites, 196 checks** (unchanged) |
+| **Real VS Code (portable copy, extension 0.5.0 from source)** | **30 ✔, exit 0** (24 before + 6 new); details below |
+| Real database | **8 tests: 8 pass**; the password never appeared in the raw output |
+| Audit chain (the learner's real log) | **18 records**, signed and chained; the anchor matches #18 |
+
+**Real VS Code run** (2026-11-30 15:56:29–15:56:57; 28 s):
+- `argv.json` was created in the run's own `portable\` folder.
+- 4 contexts, all protocol 2 and all from the test workspace: `live, live, live, unshared`.
+- 1 focus message.
+- 7 requests, all answered 200 (nothing refused, so the extension's URI, hash and size matched the core's checks in real VS Code).
+- **Opening `.env` made Kiritan forget the active file 1,604 ms after the open command.** This time includes starting VS Code's command line and VS Code opening the file, so it is NOT a measurement of acceptance criterion 6 (≤ 1 s from the switch); that's for Step 4's measurement.
+- The `.env` arrived as `unshared` with no path; its content reached neither Kiritan's window nor a question's AI request, and neither did the previous `hello.js`.
+- Normal-user checks: the real `argv.json` (size and time), `~/.vscode` (0 change notifications), extensions, fixture-named Recent items, jump lists and the top level of `%APPDATA%\Code`: all unchanged. The real bridge file never appeared.
+- The test VS Code and its profile are gone.
+
+**Whole validation** (unit → 11 window suites → DB → audit → real VS Code):
+- 133 code files were unchanged throughout.
+- Real-data snapshots, the window's web storage and the VS Code extensions list are unchanged.
+- The watcher saw only Electron's `lockfile` (36 events).
+- No Kiritan or test VS Code process is left, and no run folder. The portable copy's own `data\` is still empty.
+- The fixture is removed; `_e2e-vscode-mwzmll5b` is kept.
+- Battery 79%, on battery. The learner's normal VS Code (17–18 processes, which hosts this session) was open throughout.
+
+**Deliberate breaks** (each restored; the three files were checked by hash afterwards):
+
+| Break | Red |
+|---|---|
+| Extension channel sends without waiting for the previous message | the channel's ordering test (lib). The bridge-level "fired at once" test stayed green: on localhost the parallel requests still arrived in order that time, so the unit test is the real guard |
+| An unshared state also sends the file's path | the describeEditor test (lib) and the bridge-level transitions test |
+| No content-hash check (core) | provenance (unit) and "altered after the extension built it" (bridge-level) |
+| Unshared/none keep the previous file (core) | R8 (unit + bridge), unshared/none clearing, paused, the transitions test, the window-close test, the typed-question test |
+| Too-broad workspace claims accepted (core) | the workspace-claims test |
+
+### Changed checks (Step 2)
+- `tests/workcontext.test.js`:
+  - the `live()` helper adds the URI, SHA-256 and size;
+  - the R10 context payload got the same fields, so only the envelope is wrong;
+  - three tests got content that really contains their selection or problem lines ("unshared and no-editor…", "selection lineage", "unknown fields…"). The last one also expects the new `bytes` and `workspaceFolder` keys.
+- `tests/workcontext-bridge.test.js`: the `context()` helper adds the URI, SHA-256 and size.
+- `tests/bridge.test.js`: a `/stats` context entry now also has `protocol` and `state`.
+- `tests/e2e/vscode.e2e.mjs`:
+  - it sets `KIRITAN_TEST_FOCUS=assume-focused`;
+  - the foreign-context check accepts no-file states, as long as their workspace is the fixture;
+  - +6 checks: the `.env` clears the file, its content isn't in the window, a question attaches neither file, protocol 2 throughout, `.env` as `unshared` with no path, focus reported.
+- The extension's existing `lib.test.js` checks are unchanged (`hashContext` now covers the state, and the old fingerprint test still holds).
+
+### Manual checklist: two real VS Code windows (can't be scripted: the test can't move the operating system's focus)
+After installing 0.5.0 (`cd kiritan-vscode && node scripts/package.mjs && code --install-extension dist/kiritan-vscode-0.5.0.vsix --force`, then reload VS Code), with Kiritan running:
+1. Open two VS Code windows on two different folders, each with a `.js` file. Click into window A. Kiritan's Code tab shows A's file.
+2. Click into Kiritan's window and ask "what does this do?". The answer is about A's file (losing focus to Kiritan doesn't change the window).
+3. Click into window B. Kiritan shows B's file. Click into Kiritan again: it stays on B.
+4. In B, open a `.env` (or press Ctrl+N for an untitled file). Ask a question: no file is attached. (The Code tab may still show B's old text until Step 4.)
+5. Close window B. Ask a question: no file is attached, and A is NOT used, until you click into A.
+6. Reload window A (Ctrl+Shift+P → "Developer: Reload Window"): the Kiritan output panel shows a new session id; A's file comes back once it's focused.
+
+## Step 3 (2026-11-30): context assembly, recipes, budgets, lesson-check cache (not committed)
+
+| Layer | Result |
+|---|---|
+| Unit total | **540 tests: 539 pass, 0 fail, 1 skipped** = 519 + 21 (`tests/context-assembly.test.js`) |
+| Window: stop / teach / smoke / voice / cloud / code / build / audit / sandbox / layout / cleanup | **19 / 19 / 15 / 29 (+1 timing line) / 17 / 28 / 25 / 13 / 10 / 15 / 6 ✔, all exit 0: 11 suites, 196 checks** (unchanged) |
+| Real VS Code (portable copy, extension 0.5.0 from source) | **30 ✔, exit 0** |
+| Real database | **8 tests: 8 pass**; the password never appeared in the raw output |
+| Audit chain (the learner's real log) | **18 records**, signed and chained; the anchor matches #18 |
+
+### Measured on gemma3:4b (Ollama 0.40.19, through the local Ollama, synthetic text only)
+**Characters per token**, from the difference between two prompt sizes (so the chat-template overhead cancels out):
+
+| Text | Characters per token |
+|---|---|
+| numbered code | **2.54** |
+| terminal output | 2.57 |
+| plain code | 2.82 |
+| English prose | 4.68 |
+
+`CHARS_PER_TOKEN = 2.5`, the lowest, so an estimate never undercounts. The plan's working assumption of 3.5 undercounted code by about 38%. The question prompt's fixed parts are 1,130 characters, 289 real prompt tokens.
+
+**An oversized prompt.** A 4,745-token prompt with `num_ctx` 4096 was **refused**: "the prompt is longer than the context length…", no answer at all. A 3,779-token prompt with room for 500 answer tokens got its answer cut at the limit (`done_reason: "length"`). So every request keeps prompt ≤ (`num_ctx` − answer tokens) × 0.9.
+
+**The real fit of the worst-case assembled prompts** (`measure-fit.mjs` in the session scratchpad):
+- the real `WorkContext.assemble` and `prompts.js`, in a temp folder that was removed afterwards; no Mentor, no app state, no test helpers;
+- a 900-line file, an 8,000-character selection, 15 problems, a 15,000-character terminal output, a long lesson text and long evidence, plus the longest possible question.
+
+| Prompt | Estimate | Real prompt tokens | Room before the answer | Used | Answer |
+|---|---|---|---|---|---|
+| typed question (4096 / 500) | 3,055 | **2,263** | 3,596 | 63% | `stop` |
+| Learning review (4096 / 500) | 3,210 | **2,195** | 3,596 | 61% | `stop` |
+| Engineering review (8192 / 1600) | 5,917 | **4,012** | 6,592 | 61% | `stop` |
+| terminal explain (4096 / 500) | 3,252 | **2,817** | 3,596 | 78% | `stop` |
+
+No request was refused and no answer was cut. The estimate is about 25–45% above the real count, as intended. Before Step 3, the same P11 scenario estimated more than 4,096 tokens and would have been refused by Ollama: no answer at all.
+
+### Budgets (per request; `SOURCE_CAPS` + recipe overrides)
+**The room.** Room = (`num_ctx` − answer tokens) × 0.9 − the prompt's own fixed parts (rules, template, the question), measured from the real prompt builders for each request. The sources then take their caps in this order:
+
+| Source | Cap |
+|---|---|
+| problems | 10, ≤ 1,500 characters and ≤ 10% of the room |
+| terminal | ≤ 1,500 characters and 20%; the END is kept. Terminal explain: 3,000 and 50% |
+| lesson text | ≤ 2,000 characters and 20%; review: 15% |
+| evidence | ≤ 1,500 characters and 15%; review: 2,500 and 30%. The check's first line and the end of its output come first, then tests, then the code reader |
+| file | what's left: up to 300 lines around the selection, cursor, problem or error line, with "lines … not shown" markers; lines over 400 characters are cut and marked |
+
+**Selections.** A selection inside the shown window is named by its lines, not repeated. One outside it is cut to ≤ 4,000 characters and 30% of the room.
+
+**Code with me** needs the whole file to fit (or refuses).
+
+**Every cut** is recorded in the result's `truncated` (source, original and included sizes) and marked in the prompt.
+
+### The lesson-check cache (D5, C3)
+- **Scope:** typed questions only.
+- **Key:** file + SHA-256 of the exact content + `checkSettings()` (`runLessonFiles`, timeout, node path, the sandbox's state and tier).
+- **Size:** at most 20 entries, the least recently used dropped first; memory only.
+- **Labels:** a hit is labelled "cached from HH:MM (content unchanged since)" in the window and "Cached check from HH:MM … It was NOT run again now." for the AI.
+- **No proof:** `provedWorking` is false for it, so the fact-checker removes "fixed/works" claims.
+- **Always fresh:** Review, Run tests, Debug and the re-check.
+- **Found while testing:** the sandbox's background self-test finishing changes the key once (a real settings change). Tests that compare runs wait for `mentor.sandboxChecking` first.
+
+**Whole validation** (unit → 11 window suites → DB → audit → real VS Code):
+- 134 code files were unchanged throughout.
+- Real-data snapshots, the window's web storage and the VS Code profile metadata are unchanged.
+- The watcher saw only Electron's `lockfile` (36 events).
+- No process or run folder is left, and the portable copy's `data\` is still empty.
+- Battery 45%, on battery. The learner's normal VS Code was open.
+
+**Deliberate breaks** (two batches; each restored, and the five files were checked by hash afterwards):
+
+| Break | Red |
+|---|---|
+| `assemble` ignores `exclude` | the exclusion integration test |
+| No budget for the file window | P11, budgets, truncation metadata |
+| The cache never hits | P12, the cache-capacity test, CB2 (needs the hit), the settings test |
+| Cached evidence counted as proof | CB3 (the AI's "you fixed it" survived), the cached-label unit test |
+| The planner sends the project tree again | the planner test (outside project) |
+| No eligibility re-check for the terminal task | the ineligible-terminal unit test, the exclusion integration test |
+| Debug pairs a terminal error with the open file | P8 |
+
+### Changed checks (Step 3)
+- `m2-characterization.test.js`:
+  - P8 is now "fixed" (paired with the error's own file, other.js);
+  - P11 and P12 are rewritten as "M2 Step 3 (…, fixed)" with controls;
+  - P13's title notes the tree left the planner's prompt (the checkbox: Step 4).
+- `bridge.test.js`:
+  - the terminal auto-explain test sends the editor's workspace first (D2 eligibility);
+  - "Review checks the UNSAVED content" sends it as context, and a command's own copy is ignored;
+  - "files outside CODE_HERO" now need to be the shared active file, not a command's copy.
+- `planner.test.js`: the outside-project plan is still made inside it, but the AI gets only the goal.
+- `m1-drills.test.js` drill 3: the terminal and 💡 problem jobs get real, eligible context (a registered run, a current problem). All its privacy assertions are unchanged and pass.
+- `workcontext.test.js`: one test title now says file contents come through core's reader.
+- Extension `lib.test.js`: +1 static check (Review/Explain/Teach/Guided send the context first).

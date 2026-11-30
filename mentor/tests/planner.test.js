@@ -205,7 +205,7 @@ test("without the test database, the plan says the schema wasn't checked (no fak
   assert.match(last("project-plan").checks[0].label, /not checked yet: set up the test database/);
 });
 
-test("your own project open in VS Code (outside CODE_HERO): the plan is made INSIDE it, knowing its files", async (t) => {
+test("your own project open in VS Code (outside CODE_HERO): the plan is made INSIDE it, but the AI gets ONLY the goal (M2 Step 3; its files need the Step 4 checkbox)", async (t) => {
   const { planner, mentor, last } = await setup(t);
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "my-shop-"));
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
@@ -218,7 +218,9 @@ test("your own project open in VS Code (outside CODE_HERO): the plan is made INS
   await waitFor(() => last("project-plan"), 5000, "plan");
   assert.equal(last("project-plan").existing, true);
   assert.equal(planner.current.root, path.resolve(workspace));
-  assert.match(lastLocalPrompt(), /already exists\. Its files:\nbackend\/server\.js/);
+  assert.doesNotMatch(lastLocalPrompt(), /already exists|Its files|server\.js|express|my-shop-/, "no file tree, file name, content or folder name reaches the AI");
+  assert.match(lastLocalPrompt(), /add products and orders to my shop/, "(control: the goal does)");
+  assert.deepEqual(mentor.lastContext.included, [], "the plan recipe attached nothing");
 });
 
 test("a too-short idea is refused with an example", async (t) => {

@@ -58,7 +58,13 @@ export async function startBridge(mentor, { file = BRIDGE_FILE, port = 0, statsE
         return reply(401, { error: "Missing or wrong token." });
       }
 
-      mentor.noteEditorSeen(String(req.headers["user-agent"] ?? "editor"));
+      // M2 Step 1: a protocol-2 window names itself in this header on every request (its sign of life). No header:
+      // the old extension. A malformed session id is refused (400) before anything changes. On the state routes the
+      // message itself is the sign of life, and only once it passes every check (WorkContext), so a rejected
+      // message changes nothing, not even the last-seen time.
+      const session = req.headers["x-kiritan-session"] === undefined ? null : String(req.headers["x-kiritan-session"]);
+      const stateRoute = req.method === "POST" && (route === "/context" || route === "/focus" || route === "/terminal");
+      mentor.noteEditorSeen(String(req.headers["user-agent"] ?? "editor"), session, { heartbeat: !stateRoute });
       if (req.method === "GET" && req.url === "/health") {
         return reply(200, { ok: true, app: "kiritan", version: VERSION, characterName: mentor.config.characterName });
       }
@@ -76,20 +82,25 @@ export async function startBridge(mentor, { file = BRIDGE_FILE, port = 0, statsE
       }
       const body = await readJson(req);
 
+      // M2 Step 1 (WorkContext): 200 { applied: true } = used; 200 { applied: false, reason } = received but not used
+      // (an older seq, or the old extension after a protocol-2 window connected); a malformed message throws: 400.
+      const answer = (result) => reply(200, { ok: true, applied: Boolean(result?.applied), ...(result?.reason ? { reason: result.reason } : {}) });
       if (req.url === "/context") {
-        mentor.setEditorContext(body);
-        stats.contexts.push({
-          file: typeof body.file === "string" ? body.file.slice(0, 500) : null,
-          workspaceFolders: Array.isArray(body.workspaceFolders) ? body.workspaceFolders.slice(0, 10).map((f) => String(f).slice(0, 500)) : [],
-          bytes: typeof body.content === "string" ? body.content.length : null,
-        });
-        if (stats.contexts.length > 50) stats.contexts.shift();
-        return reply(200, { ok: true });
+        const result = mentor.setEditorContext(body, { session });
+        if (result.applied) {
+          stats.contexts.push({
+            protocol: body.protocol === 2 ? 2 : "legacy", // M2 Step 2: which protocol, and which state (metadata only)
+            state: body.protocol === 2 ? String(body.state ?? "live").slice(0, 20) : "live",
+            file: typeof body.file === "string" ? body.file.slice(0, 500) : null,
+            workspaceFolders: Array.isArray(body.workspaceFolders) ? body.workspaceFolders.slice(0, 10).map((f) => String(f).slice(0, 500)) : [],
+            bytes: typeof body.content === "string" ? body.content.length : null,
+          });
+          if (stats.contexts.length > 50) stats.contexts.shift();
+        }
+        return answer(result);
       }
-      if (req.url === "/terminal") {
-        mentor.handleTerminalRun(body);
-        return reply(200, { ok: true });
-      }
+      if (req.url === "/focus") return answer(mentor.receiveFocus(body, { session }));
+      if (req.url === "/terminal") return answer(mentor.handleTerminalRun(body, { session }));
       if (req.url === "/command") {
         const result = mentor.handleEditorCommand(body);
         return reply(result.ok ? 200 : 400, result);

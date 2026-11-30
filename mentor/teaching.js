@@ -20,7 +20,7 @@ import {
 } from "./curriculum.js";
 import { findExercise, findStep, describeTests } from "./exercises.js";
 import { analyzeCode, describeAnalysis } from "./analysis.js";
-import { numberLines, LANGUAGES } from "./core.js";
+import { LANGUAGES } from "./core.js";
 import { scrubDeep } from "./privacy.js";
 
 export const TEACH_STEPS = [
@@ -188,7 +188,7 @@ export class Teacher {
   startTeach(conceptId, { file = null } = {}) {
     const card = getConcept(conceptId);
     if (!card) return false;
-    const target = file ?? this.mentor.editorCodeFile()?.file ?? this.mentor.state.lastFile ?? null;
+    const target = file ?? this.mentor.currentFile({ codeOnly: true }); // M2 Step 3: WorkContext's one rule (editor, else D1)
     let lines = [];
     if (target && isJs(target)) {
       try { lines = analyzeCode(this.mentor.codeFor(target)).concepts.find((c) => c.id === conceptId)?.lines ?? []; } catch { /* no file */ }
@@ -297,13 +297,23 @@ export class Teacher {
     this.mentor.enqueue({
       type: "task",
       run: async (signal) => {
-        const code = this.mentor.codeFor(session.file);
-        const model = this.mentor.activeModel();
-        const job = await this.mentor.talkToAI({
+        const m = this.mentor;
+        const model = m.activeModel();
+        const ctx = m.context(model);
+        const build = (numberedCode) => prompts.teachConnectMessages({ concept: card, fileLabel: session.fileLabel, numberedCode, conceptLines: session.lines, ctx });
+        // M2 Step 3: the "teach" recipe: that file's window, around the lines that use the concept.
+        const lines = session.lines?.length ? session.lines : null;
+        const bundle = m.contextFor("teach", {
+          file: session.file, center: lines ? [Math.min(...lines), Math.max(...lines)] : null,
+          contextTokens: m.config.contextSize, answerTokens: m.answerTokensFor(model), reserveText: m.promptChars(build("")),
+        });
+        const code = typeof bundle.file?.content === "string" ? bundle.file.content : "";
+        m.lastContext = m.describeBundle(bundle);
+        const job = await m.talkToAI({
           title: `Teach: ${card.name} in your code`,
           kind: "teach",
           model,
-          messages: prompts.teachConnectMessages({ concept: card, fileLabel: session.fileLabel, numberedCode: numberLines(code), conceptLines: session.lines, ctx: this.mentor.context(model) }),
+          messages: build(bundle.code?.text ?? ""),
           file: session.file,
           code,
           codeLanguage: LANGUAGES[path.extname(session.file).toLowerCase()] ?? "code",
@@ -378,9 +388,9 @@ export class Teacher {
 
   // ---------- Pair mode ----------
 
-  startPair(goal, { file = null, content = null } = {}) {
-    // The file you're working on: from VS Code, or your last saved file (found by the window test).
-    const target = file ?? this.mentor.editorCodeFile()?.file ?? this.mentor.state.lastFile ?? null;
+  startPair(goal, { file = null } = {}) {
+    // The file you're working on: the active VS Code window's, or the one saved this session (M2 Step 3: one rule).
+    const target = file ?? this.mentor.currentFile({ codeOnly: true });
     const exercise = target ? findExercise(target) : null;
     const base = {
       goal: String(goal ?? "").trim(),
@@ -418,14 +428,21 @@ export class Teacher {
     this.mentor.enqueue({
       type: "task",
       run: async (signal) => {
-        const model = this.mentor.activeModel();
-        let code = "";
-        try { code = target ? this.mentor.codeFor(target, content) : ""; } catch { /* plan from the goal alone */ }
-        const job = await this.mentor.talkToAI({
+        const m = this.mentor;
+        const model = m.activeModel();
+        const ctx = m.context(model);
+        const build = (numberedCode, fileLabel) => prompts.guidedSessionMessages({ goal: session.goal, fileLabel, numberedCode, ctx });
+        // M2 Step 3: the "pair" recipe: the goal, plus that file's window (or the goal alone).
+        const bundle = target ? m.contextFor("pair", {
+          file: target, contextTokens: m.config.contextSize, answerTokens: m.answerTokensFor(model), reserveText: m.promptChars(build("", session.fileLabel ?? "")),
+        }) : null;
+        const code = bundle?.code ? bundle.file.content : "";
+        if (bundle) m.lastContext = m.describeBundle(bundle);
+        const job = await m.talkToAI({
           title: `Pair: planning "${session.goal}"`,
           kind: "pair",
           model,
-          messages: prompts.guidedSessionMessages({ goal: session.goal, fileLabel: code ? session.fileLabel : "", numberedCode: code ? numberLines(code) : "", ctx: this.mentor.context(model) }),
+          messages: build(bundle?.code?.text ?? "", code ? session.fileLabel : ""),
           facts: `${session.goal}\n${code}`,
           codeLineLimit: 3,
           signal,
@@ -474,12 +491,18 @@ export class Teacher {
           }
           factsText = describeTests(tests.result, tests.exercise);
         }
-        const model = this.mentor.activeModel();
-        const job = await this.mentor.talkToAI({
+        const m = this.mentor;
+        const model = m.activeModel();
+        const ctx = m.context(model);
+        const build = (numberedCode) => prompts.pairCheckMessages({ goal: p.goal, step: step.text, index: index + 1, total: p.steps.length, fileLabel: p.fileLabel, numberedCode, factsText, ctx });
+        // M2 Step 3: the tests above ran on the whole file; the prompt gets the "pair" recipe's window of it.
+        const bundle = m.contextFor("pair", { file: p.file, contextTokens: m.config.contextSize, answerTokens: m.answerTokensFor(model), reserveText: m.promptChars(build("")) });
+        m.lastContext = m.describeBundle(bundle);
+        const job = await m.talkToAI({
           title: `Pair: checking step ${index + 1}`,
           kind: "pair",
           model,
-          messages: prompts.pairCheckMessages({ goal: p.goal, step: step.text, index: index + 1, total: p.steps.length, fileLabel: p.fileLabel, numberedCode: numberLines(code), factsText, ctx: this.mentor.context(model) }),
+          messages: build(bundle.code?.text ?? ""),
           file: p.file,
           code,
           codeLanguage: LANGUAGES[path.extname(p.file).toLowerCase()] ?? "code",
@@ -595,40 +618,59 @@ export class Teacher {
 
   /** Starts from a real error: running your file, a failed terminal command, or VS Code's error list. */
   startDebug() {
-    const open = this.mentor.editorCodeFile();
-    const file = open?.file ?? this.mentor.state.lastFile ?? this.mentor.newestFile();
-    return this.mentor.enqueue({
+    const m = this.mentor;
+    return m.enqueue({
       type: "task",
       run: async (signal) => {
+        // M2 Step 3: the "debug" recipe. 1. The active window's code file (else the one saved this session), run
+        // FRESH (C3: Debug never uses a cached check). 2. Else an eligible failed terminal run (D2), paired with the
+        // file ITS error points to (inside that run's workspace), never with an unrelated open file. 3. Else VS Code's
+        // error in the open file.
+        const bundle = m.contextFor("debug", { codeTypes: m.config.fileTypes });
+        const file = bundle.file?.file ?? null;
+        const code = typeof bundle.file?.content === "string" ? bundle.file.content : null;
         let error = null;
         let source = "";
-        let code = "";
-        if (file) {
-          code = this.mentor.codeFor(file, open?.file === file ? open.content : null);
-          const evidence = await this.mentor.checkFile(file, signal, code);
+        let debugFile = null;
+        let debugCode = "";
+        if (code !== null) {
+          const evidence = await m.checkFile(file, signal, code);
           const crashed = (evidence.syntax && !evidence.syntax.ok) || (evidence.run && !evidence.run.ok);
           if (crashed) {
             error = parseError(evidence.run?.output ?? evidence.syntax?.output ?? "");
             source = "run";
+            debugFile = file;
+            debugCode = code;
           }
         }
-        const terminal = this.mentor.lastTerminal;
-        if (!error && terminal && terminal.exitCode !== 0) {
-          error = parseError(terminal.output);
-          source = "terminal";
+        if (!error && bundle.terminal) {
+          error = parseError(bundle.terminal.run.output);
+          if (error) {
+            source = "terminal";
+            const target = m.errorFileFor(bundle.terminal.run);
+            debugFile = target?.file ?? null;
+            debugCode = target?.content ?? "";
+          }
         }
-        if (!error && open?.file === file) {
-          const d = open.diagnostics.find((x) => x.severity === "error");
+        if (!error && bundle.file?.from === "editor") {
+          const d = bundle.problems.find((x) => x.severity === "error");
           if (d) {
             error = { type: "Editor problem", message: d.message, line: d.line, file: path.basename(file) };
             source = "editor";
+            debugFile = file;
+            debugCode = code ?? "";
           }
         }
         if (!error) {
           this.info("· I don't see an error to debug right now. Run your code first (or use Review).", "warn");
           return;
         }
-        this.beginDebug({ file, code, error, source });
+        m.lastContext = m.describeBundle(bundle);
+        this.beginDebug({ file: debugFile, code: debugCode, error, source });
+        if (source === "terminal" && !debugFile) {
+          this.state.debug.note = "The error points to a file I can't use here (it isn't in this window's workspace, or I can't read it), so I can't re-run it for you in step 4. Fix it, then run your command again.";
+          this.changed();
+        }
       },
     });
   }
@@ -756,8 +798,7 @@ export class Teacher {
     this.mentor.enqueue({
       type: "task",
       run: async (signal) => {
-        const open = this.mentor.activeEditor();
-        const code = this.mentor.codeFor(d.file, open?.file === d.file ? open.content : null);
+        const code = this.mentor.codeFor(d.file); // validated editor content or CODE_HERO's disk; always run fresh (C3)
         const evidence = await this.mentor.checkFile(d.file, signal, code);
         if (this.state.debug !== d) return;
         const ran = evidence.run ? evidence.run.ok : evidence.syntax?.ok;
@@ -898,15 +939,21 @@ export class Teacher {
     this.mentor.enqueue({
       type: "task",
       run: async (signal) => {
-        const code = this.mentor.codeFor(p.file);
-        const model = this.mentor.activeModel();
+        const m = this.mentor;
+        const code = m.codeFor(p.file);
+        const model = m.activeModel();
+        const ctx = m.context(model);
         const analysis = isJs(p.file) ? analyzeCode(code) : null;
         const factsText = [p.description, analysis ? describeAnalysis(analysis, conceptName) : ""].filter(Boolean).join("\n");
-        const job = await this.mentor.talkToAI({
+        const build = (numberedCode) => prompts.hintMessages({ level, problem: p.description, fileLabel: m.label(p.file), numberedCode, factsText, previous: p.hints, ctx });
+        // M2 Step 3: the "hint" recipe: that file's window.
+        const bundle = m.contextFor("hint", { file: p.file, contextTokens: m.config.contextSize, answerTokens: m.answerTokensFor(model), reserveText: m.promptChars(build("")) });
+        m.lastContext = m.describeBundle(bundle);
+        const job = await m.talkToAI({
           title: `Hint ${level}/5: ${LEVELS[level].name}`,
           kind: "hint",
           model,
-          messages: prompts.hintMessages({ level, problem: p.description, fileLabel: this.mentor.label(p.file), numberedCode: numberLines(code), factsText, previous: p.hints, ctx: this.mentor.context(model) }),
+          messages: build(bundle.code?.text ?? ""),
           file: p.file,
           code,
           codeLanguage: LANGUAGES[path.extname(p.file).toLowerCase()] ?? "code",

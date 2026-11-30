@@ -174,6 +174,7 @@ test("Learning Mode hides a long solution; Engineering Mode keeps it and syntax-
   const solution = "```js\nfunction greet(name) {\n  return `Hi ${name}`;\n}\nconsole.log(greet('A'));\n```";
 
   fake.respond = () => `GOOD: ok\nFIX: Line 2: it prints instead of returning.\nHINT: Like this:\n${solution}\nSAY: Try returning.`;
+  mentor.state.lastFile = file; // D1 (M2 Step 1): a save makes it the current file (the file watcher does this for real)
   await mentor.reviewFile(file);
   let job = done().at(-1);
   assert.equal(job.reviewMode, "learning");
@@ -198,6 +199,7 @@ test("Learning Mode hides a long solution; Engineering Mode keeps it and syntax-
 test("Engineering Mode flags Kiritan's own broken code instead of presenting it as correct", async (t) => {
   const { mentor, write, done } = await setup(t, { reviewMode: "engineering" });
   const file = write("lessons/01-hello/greet.js", "const a = 1;\nconsole.log(a);\n");
+  mentor.state.lastFile = file; // D1 (M2 Step 1): saved this session, so it's the file to review
   fake.respond = () => "### A. Your current code\nPrints 1.\n### B. Review\n- [Optional] Fine.\n### C. Senior engineer's implementation\n```js\nfunction (a {\n```\n### D. Explanation of changes\n-\n### E. Alternative approaches\nNot needed here.\n### F. Practical exercise\nNone.\nSAY: Done.";
   await mentor.reviewLast();
   const job = done().at(-1);
@@ -207,7 +209,7 @@ test("Engineering Mode flags Kiritan's own broken code instead of presenting it 
 
 test("regression (benchmark): a 'senior implementation' that still uses print() is flagged as crashing", async (t) => {
   const { mentor, write, done } = await setup(t);
-  write("lessons/01-hello/hello.js", HELLO_WITH_PRINT);
+  mentor.state.lastFile = write("lessons/01-hello/hello.js", HELLO_WITH_PRINT); // D1 (M2 Step 1): saved this session
   fake.respond = () => "### A. Your current code\nPrints things.\n### B. Review\n- [Optional] Use better names.\n### C. Senior engineer's implementation\n```js\nconst greeting = \"Hello, CODE_HERO!\";\nprint(greeting);\n```\n### D. Explanation of changes\nRenamed a.\n### E. Alternative approaches\nNot needed here.\n### F. Practical exercise\nNone.\nSAY: Better names help.";
   await mentor.fullReview();
   const job = done().at(-1);

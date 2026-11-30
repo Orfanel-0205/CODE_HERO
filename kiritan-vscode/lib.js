@@ -2,6 +2,7 @@
 "use strict";
 
 const crypto = require("node:crypto");
+const http = require("node:http");
 const path = require("node:path");
 
 // Files that may contain secrets. These are NEVER shared, whatever the settings say.
@@ -33,9 +34,12 @@ function summarizeDiagnostics(list) {
     }));
 }
 
-/** A fingerprint of what matters, so the same context is never sent twice. */
+/** A fingerprint of what matters, so the same context is never sent twice. Covers the state too (M2 Step 2). */
 function hashContext(ctx) {
-  const key = JSON.stringify([ctx.file, ctx.content, ctx.dirty, ctx.cursor?.line ?? null, ctx.selection?.text ?? null, ctx.diagnostics]);
+  const key = JSON.stringify([
+    ctx.state ?? "live", ctx.reason ?? null, ctx.file ?? null, ctx.exists ?? null, ctx.content ?? null, ctx.dirty ?? null,
+    ctx.cursor?.line ?? null, ctx.selection?.text ?? null, ctx.diagnostics ?? null, ctx.workspaceFolders ?? null,
+  ]);
   return crypto.createHash("sha1").update(key).digest("hex");
 }
 
@@ -139,7 +143,122 @@ function canApplyTo(fsPath, workspaceFolders) {
   return workspaceFolders.some((folder) => file.startsWith(`${norm(folder)}/`));
 }
 
+// ---------- M2 Step 2: protocol 2 ----------
+
+const PROTOCOL = 2;
+const sha256 = (text) => crypto.createHash("sha256").update(text, "utf8").digest("hex");
+
+/** A random 128-bit session id: one per extension host (one VS Code window run). Reloading the window makes a new one. */
+function newSessionId() {
+  return crypto.randomBytes(16).toString("hex");
+}
+
+/**
+ * The state channel. Every state message (context, focus, terminal) gets the next seq number and is sent only after
+ * the previous one has finished, so Kiritan receives them in exactly the order they were made. Kiritan ignores a
+ * message whose seq isn't newer than the last one from this window, so two messages sent at once could otherwise
+ * arrive swapped, and the older one (a focus change, say) would be lost.
+ * send(route, body) → Promise<{ ok, status, body }>. Returns { session, post(route, body), lastSeq() }.
+ */
+function createStateChannel({ session = newSessionId(), send, now = Date.now }) {
+  let seq = 0;
+  let tail = Promise.resolve();
+  const post = (route, body) => {
+    // The envelope goes last, so a body can never change the session or the number.
+    const job = tail.then(() => send(route, { ...body, protocol: PROTOCOL, session, seq: ++seq, sentAt: now() }));
+    tail = job.catch(() => undefined);
+    return job;
+  };
+  return { session, post, lastSeq: () => seq };
+}
+
+/**
+ * The active editor as Kiritan sees it (the body of POST /context, before the envelope).
+ *   doc: { scheme, fsPath, uri, text, languageId, isDirty, exists } or null (no editor).
+ *   - sharing paused → "unshared" (reason "paused"): no path, nothing else.
+ *   - no editor → "none".
+ *   - a secret file, or an untitled or non-file document → "unshared": NO path and NO content.
+ *   - a file that's gone from disk (or can't be reached) → "live" with exists:false and no content.
+ *   - otherwise "live": path, file:// URI, content (null if too big), its SHA-256 and size, and the editor details.
+ */
+function describeEditor({ doc = null, paused = false, maxBytes, cursor = null, selection = null, diagnostics = [], workspaceFolders = [], appName = "" }) {
+  if (paused) return { state: "unshared", reason: "paused" };
+  if (!doc) return { state: "none", workspaceFolders };
+  const length = typeof doc.text === "string" ? doc.text.length : 0;
+  const check = shareableDocument({ scheme: doc.scheme, fsPath: doc.fsPath, length, maxBytes });
+  if (!check.ok) return { state: "unshared", reason: doc.scheme === "file" ? "sensitive" : "not-a-file", workspaceFolders };
+  const base = { state: "live", file: doc.fsPath, uri: doc.uri, workspaceFolders, editor: appName, language: doc.languageId, dirty: Boolean(doc.isDirty) };
+  if (!doc.exists) return { ...base, exists: false };
+  const content = check.tooBig ? null : doc.text;
+  return {
+    ...base,
+    exists: true,
+    content,
+    contentHash: content === null ? null : sha256(content),
+    bytes: Buffer.byteLength(doc.text, "utf8"),
+    cursor,
+    selection,
+    diagnostics,
+  };
+}
+
+/**
+ * The focus to report when (re)connecting: the window's real focus. A dedicated TEST instance (KIRITAN_BRIDGE_FILE is
+ * set) can be told to count as focused (KIRITAN_TEST_FOCUS=assume-focused), because a window started by a background
+ * process often never gets the operating system's focus. Your normal VS Code has neither variable, so only its real
+ * focus counts. Later focus changes are always the real ones.
+ */
+function initialFocus(env, focused) {
+  if (focused) return true;
+  const testInstance = typeof env?.KIRITAN_BRIDGE_FILE === "string" && path.isAbsolute(env.KIRITAN_BRIDGE_FILE.trim());
+  return testInstance && env.KIRITAN_TEST_FOCUS === "assume-focused";
+}
+
+/**
+ * One request to Kiritan's bridge (127.0.0.1 only). Every request names this window's session in the
+ * X-Kiritan-Session header: that is its sign of life. info: { port, token } from the bridge file, or null.
+ * Resolves to { ok, status, body } (status 0 = Kiritan isn't reachable); it never throws.
+ */
+function bridgeRequest(info, method, route, body, { session, userAgent = "kiritan-vscode", timeoutMs = 3000 } = {}) {
+  if (!info) return Promise.resolve({ ok: false, status: 0, body: null });
+  return new Promise((resolve) => {
+    const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
+    const req = http.request({
+      host: "127.0.0.1",
+      port: info.port,
+      path: route,
+      method,
+      timeout: timeoutMs,
+      headers: {
+        Authorization: `Bearer ${info.token}`,
+        "User-Agent": userAgent,
+        ...(session ? { "X-Kiritan-Session": session } : {}),
+        ...(data ? { "Content-Type": "application/json", "Content-Length": data.length } : {}),
+      },
+    }, (res) => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => { text += chunk; });
+      res.on("end", () => {
+        let parsed = null;
+        try { parsed = JSON.parse(text); } catch { /* not JSON */ }
+        resolve({ ok: res.statusCode === 200, status: res.statusCode, body: parsed });
+      });
+    });
+    req.on("timeout", () => req.destroy(new Error("timeout")));
+    req.on("error", () => resolve({ ok: false, status: 0, body: null }));
+    if (data) req.write(data);
+    req.end();
+  });
+}
+
 module.exports = {
+  PROTOCOL,
+  newSessionId,
+  createStateChannel,
+  describeEditor,
+  initialFocus,
+  bridgeRequest,
   shareableDocument,
   summarizeDiagnostics,
   hashContext,

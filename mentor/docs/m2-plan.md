@@ -1,6 +1,6 @@
 # M2 "Live Context v2": Approved Plan and Implementation Checklist
 
-**Status:** approved by the learner on 2026-11-29 (with three clarifications, below). Step 0 in progress. M2 starts from tag `m1` (`401db53`), whose code is byte-identical to the code that passed the final M1 baseline (code hash `b8e26a32…`, see [m1-baseline.md](m1-baseline.md)). Numbers for M2: [m2-baseline.md](m2-baseline.md).
+**Status:** approved by the learner on 2026-11-29 (with three clarifications, below). Step 0 done and committed; Steps 1–3 done on 2026-11-30 (not committed; waiting for the learner's review). M2 starts from tag `m1` (`401db53`), whose code is byte-identical to the code that passed the final M1 baseline (code hash `b8e26a32…`, see [m1-baseline.md](m1-baseline.md)). Numbers for M2: [m2-baseline.md](m2-baseline.md).
 
 **Goal:** Kiritan understands what you are working on **accurately**, uses **only the context the task needs**, and never compromises privacy to look smart. Not an autonomous-agent milestone: no automatic code changes, command execution or project-wide analysis.
 
@@ -203,14 +203,76 @@ Deliberate breaks: remove the seq comparison → R1 red; compare seq across sess
 - [x] `tests/m2-characterization.test.js`: pin today's behavior for the findings above, so every later change in behavior is visible and listed. Tests named "CHARACTERIZATION" describe behavior M2 will change on purpose (14: P1, P2, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P15); tests named "KEEP" describe behavior M2 must not change (2: Review always runs fresh; a 🌐 question attaches nothing). Four simulated M2 changes each turned the matching test red
 - [x] No `workcontext.js`, no app-code changes, no deletion of the leftover folder. **Not fully met:** a measurement script of mine created two inert anchor files in the learner's real audit folder (details and the open decision in m2-baseline.md, "Unexpected findings")
 
-### Step 1: `workcontext.js` in core
+### Step 1: `workcontext.js` in core ✅ (2026-11-30, not committed; results in [m2-baseline.md](m2-baseline.md), "Step 1")
 Validation (server-side secret-file rule shared with the extension, absolute paths, length limits), sessions, seq, active-window choice, legacy isolation (C1), freshness, terminal tagging and 10-minute retention, D1 (`newestFile()` out of every context path), deleted files; `activeEditor()` delegates; the race suite R1–R10 and L1–L3 at unit and bridge level (the bridge accepts protocol 2; the extension doesn't send it yet).
+- [x] `workcontext.js`: the only copy of context state, in memory only, no dependencies; `mentor.workContext` owns it. `editor`, `editorConnected`, `lastTerminal` and `state.lastFile` are thin wrappers; `activeEditor()` delegates (the 30-minute rule is gone)
+- [x] Protocol 2 at the bridge: `X-Kiritan-Session` header + `{ protocol: 2, session, seq, sentAt? }`; `200 { ok, applied, reason? }` (`stale`, `legacy-blocked`); malformed → `400`, nothing changes; new route `POST /focus`
+- [x] Sessions: seq per session; at most 8 (least recently seen evicted); 60 s → removed; 64 tombstones keep a removed window's last seq (no replay)
+- [x] Active window: the connected session that most recently gained focus; losing focus never clears it; no fallback when it disconnects
+- [x] Editor states: live / unshared / none / deleted (`exists: false`) / disconnected; a newer state replaces the whole record (selection and problems never survive it)
+- [x] Terminal: runs tagged with session + workspace folder; D2 eligibility (failed, ≤ 10 min, active window, `cwd` inside its current workspace); 10-minute / 3-per-window retention
+- [x] D1: `newestFile()` removed from every path (questions, Review, Run tests, Debug, Teach/Pair, Git coach, Code with me); the last file saved this session in `lessons/` or `projects/`, re-checked on use
+- [x] C1 legacy isolation (`allowLegacy()` exists; the window's button for it is Step 4)
+- [x] R1–R10 and L1–L3 at unit and bridge level; 6 deliberate breaks, each red
 
-### Step 2: Extension 0.5.0
+**Step 1 decisions (each within the plan; listed so they can be reviewed):**
+1. A message with `seq` or `session` but no `protocol: 2` is refused (400). It is never treated as legacy, so a half-upgraded or forged sender can't fall back to arrival order.
+2. On the state routes (`/context`, `/focus`, `/terminal`), the message itself is the sign of life, and only once it passes every check. A refused message changes nothing, not even "last seen", and can't mark a protocol-2 window as connected (which would block the old extension under C1). GET routes (`/health`, `/events`) are the heartbeat.
+3. `focusAt` outside [arrival − 60 s, arrival + 5 s] is replaced by the arrival time (as planned). A window can therefore never hold the active status with a far-future time.
+4. "Failed" means an integer, non-zero exit code. A missing exit code is not a failure.
+5. "Deleted" comes only from protocol 2's `exists: false`. Kiritan doesn't guess it from the disk for the old extension: an unsaved new file isn't on disk yet, and the build suite uses exactly that.
+6. The old extension's editor becomes "disconnected" after 60 s of silence (P1), and its content is dropped.
+7. `codeFor` never reads a file outside CODE_HERO from disk (P6), even when it's the active file; only content VS Code sent counts.
+8. Code with me's refusal message uses the known window's workspace folders even while it's silent. Writing there still needs a connected VS Code, as before.
+
+**Deviations from the plan text:**
+- The data model's `contentHash`, `bytes`, `label`, `extensionVersion` and terminal `points` aren't stored yet. Nothing reads them before Step 2 (version), Step 3 (points, budgets) and Step 4 (hash for the frozen preview), so they arrive with their first reader.
+- The runners still choose their own sources (only the newest-file fallback was removed from them). Moving them to recipes is Step 3, as planned.
+- Window events (`pushEditorEvent`) still go to every connected window. Sending them only to the active window needs the extension's sessions (Step 2).
+
+### Step 2: Extension 0.5.0 ✅ (2026-11-30, not committed; results in [m2-baseline.md](m2-baseline.md), "Step 2")
 Session, seq, focus messages, "unshared"/"none" states (no path), `exists`, per-window heartbeat, no file content with "plan"; backward compatible. The learner reinstalls the extension and reloads VS Code. Real VS Code e2e; a short manual checklist for two-window focus if it can't be scripted.
+- [x] A random 128-bit session per extension host (new after a reload); `X-Kiritan-Session` on every request (the heartbeat: `/health` every 20 s plus the `/events` long poll)
+- [x] One serialized state channel (`lib.createStateChannel`): `/context`, `/focus` and `/terminal` get the next seq at send time, and each waits for the previous one, so arrival order = send order
+- [x] Focus: `onDidChangeWindowState`, plus the current focus when (re)connecting
+- [x] Editor states: `live` (path + `file://` URI + SHA-256 + UTF-8 size + `exists`); `unshared` (`sensitive`, `not-a-file` for untitled and other non-file documents, `paused`) with no path or content; `none`; `exists:false` for a file gone from disk (rechecked on delete/rename events and every heartbeat); `none` when the window closes (best effort, 1 s)
+- [x] Core (protocol 2 only): provenance checks (the URI names exactly the path; content, hash and size agree; the selection and cursor lie inside the content; problems past the end are dropped); too-broad workspace claims dropped (a drive root, your home folder, a secret folder); the file's own workspace folder recorded; reason `paused` accepted
+- [x] Backward compatible: the old 0.4.0 extension still works until a protocol-2 window connects (C1). An old core answers 404 to `/focus` (ignored) and 400 to the no-file states (logged)
+- [ ] **Not done: "no file content with plan"**. It's in this plan line but not in the Step 2 scope the learner approved on 2026-11-30, so it waits for their word (it pairs naturally with D4 in Step 4)
+- [x] Real VS Code e2e: protocol 2 throughout, the `.env` transition; manual two-window checklist in m2-baseline.md
 
-### Step 3: Assembly, recipes, budgets, cache
+**Step 2 decisions (listed so they can be reviewed):**
+1. **Serialized sending.** Kiritan drops any message whose seq isn't newer than the last one from that window. With two messages in flight at once, a newer context arriving first would make an older *focus* message stale, and the window would never become active. So the extension sends one state message at a time.
+2. **The real VS Code test counts as focused when it connects.** A window started by a background process often never gets the operating system's focus, and only a focused window becomes active. So the e2e sets `KIRITAN_TEST_FOCUS=assume-focused`. The extension honours it only together with `KIRITAN_BRIDGE_FILE` (the dedicated test instance), so a normal VS Code never does. Real focus changes after that are still the real ones. Two-window focus is covered by the unit and bridge tests plus a manual checklist.
+3. **Pausing sharing sends one `unshared/paused` message** (no path, no content), so Kiritan forgets the file. Before, pausing left the last file in use.
+4. **A deleted file is `live` + `exists:false`** (the core records "deleted" and keeps no content). A file VS Code can't reach on disk is treated the same way.
+5. **Provenance applies to protocol 2 only.** The old extension's messages are unchanged until M3.
+6. **The Code tab still shows the last shared file's text** after a no-file state, until Step 4 adds the state labels. Kiritan no longer *uses* it: the AI prompt and the core state are checked.
+
+### Step 3: Assembly, recipes, budgets, cache ✅ (2026-11-30, not committed; results in [m2-baseline.md](m2-baseline.md), "Step 3")
 `assemble(task, { exclude })`; move the runners over (typed questions first, then Debug/terminal, Review/Explain/problem, Code with me, planner, Git coach, Teach/Pair); the D5 cache with C3 boundaries (CB1–CB3); measure the real fit on gemma3:4b.
+- [x] `WorkContext.assemble(task, options)`: the recipe table (`RECIPES`, 16 tasks), eligibility checked at assembly time, per-source caps (`SOURCE_CAPS`, recipe overrides), the budget, and `included` / `excluded` / `truncated` / `budget` in every result; `pickFile` and `resolveFile` are the one way to pick a file and get its content
+- [x] Runners moved over:
+  - typed question, Explain, Review/Full review (+ Review last), Run tests, the 💡 problem, terminal auto-explain, guided session;
+  - Debug (+ re-check), Teach (connect), Pair (plan + step check), AI hints;
+  - Code with me (+ plan build steps), planner, Git coach.
+  - Screen tasks keep their screen-only recipe (no editor or terminal context, local only, unchanged).
+- [x] The D5 cache in WorkContext (typed questions only, key = file + content hash + check settings, at most 20, memory only); cached evidence is labelled "cached from HH:MM (content unchanged since)", says "NOT run again now", and never proves anything (`provedWorking` is false for it, CB3); Review, Run tests, Debug and its re-check always run fresh (CB2)
+- [x] Measured on gemma3:4b (Ollama 0.40.19): 2.5 characters per token (worst case), what an oversized prompt does, and the real fit of the worst-case prompts (m2-baseline.md)
+
+**Step 3 decisions (listed so they can be reviewed):**
+1. **A VS Code command's own copy of a file is never used.** Commands carry file content with no protocol-2 validation. Content now comes from the active window's validated editor, or from disk inside CODE_HERO. So a file outside CODE_HERO must be the active VS Code file. To keep "review my unsaved changes" working, the extension sends its context before Review, Explain, Teach and Guided session (as it already did for Ask and Fix).
+2. **The planner's AI gets only the goal.** WHERE a project is built is still decided locally (the open project outside CODE_HERO, as before); D4's checkbox in Step 4 decides whether to use it at all. Plan build steps share a project's own file list only inside CODE_HERO.
+3. **Terminal auto-explain needs an eligible run** (the active window's, inside its workspace, ≤ 10 minutes, failed), checked when the run arrives and again when the job runs.
+4. **Debug pairs a terminal error with the file it points to**, only inside that run's workspace. If there's none, Debug still teaches the error, with a note, but can't re-run it.
+5. **Code with me needs the whole file to fit**, or it refuses ("ask about one part"), because it rewrites the whole file. Its prompt gets only test files named after the target, not the rest of the folder.
+6. **An active editor file too big to share (name only) is no longer read from disk instead**, even inside CODE_HERO.
+7. **A selection inside the shown window is named by its lines instead of repeated.**
+
+**Deviations from the plan text:**
+- The plan proposed "about 300 lines" for the file window. The window is up to 300 lines, but it also has to fit the measured budget, so on a 4,096-token request it's usually fewer (the worst case measured: the file gets what's left after the other sources).
+- `exclude` exists in the API, and the tests use it; the window's ✕ chips come in Step 4.
+- The `contentHash` of the plan's data model is the protocol-2 hash from Step 2; the cache keys on its own SHA-256 of the content.
 
 ### Step 4: Inspector and send-time freeze
 The one-line summary, chips with ✕ (per question), the frozen snapshot (PF1–PF4), the planner checkbox (D4), Code tab states; screenshots at 460 px and 380 px.

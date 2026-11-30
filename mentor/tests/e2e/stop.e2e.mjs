@@ -5,10 +5,14 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { launchApp, RECORD_SPEECH, check, installRecorder, checkNoEditorContext, voiceDiagnostics, fileState, REAL_BRIDGE_FILE } from "./cdp.mjs";
+import { launchApp, RECORD_SPEECH, check, installRecorder, checkNoEditorContext, voiceDiagnostics, fileState, REAL_BRIDGE_FILE, ROOT } from "./cdp.mjs";
 import { startFakeOllama } from "../helpers/fake-ollama.js";
+import { HELLO_WITH_PRINT } from "../helpers/incident.js";
 
 const fake = await startFakeOllama();
+// M2 Step 1 (D1): Full review reviews the file you saved THIS session (no VS Code here). Before D1 it fell back to the
+// newest file on disk, so this suite reviewed whichever of your real lesson files was newest. Now it saves its own.
+const fixtureDir = path.join(ROOT, "lessons", "_e2e-stop");
 const out = path.join(import.meta.dirname, "..", "..", "bench", "results");
 fs.mkdirSync(out, { recursive: true });
 const startedAt = Date.now();
@@ -68,9 +72,16 @@ try {
   await evaluate(`document.getElementById("btn-review-mode").click()`);
   await waitFor("learning mode", `document.getElementById("btn-review-mode").textContent.includes("Learning")`, 3000);
   check(true, "the mode button switches Learning ⇄ Engineering");
+  // Save a lesson file (a per-run marker, so it always counts as a change), as you would before a Full review.
+  fake.respond = () => "GOOD: Clear names.\nFIX: print isn't JavaScript.\nHINT: Look at line 6.\nTEST IT: Run it.\nSAY: Look at line 6.";
+  fs.rmSync(fixtureDir, { recursive: true, force: true });
+  fs.mkdirSync(fixtureDir, { recursive: true });
+  fs.writeFileSync(path.join(fixtureDir, "hello.js"), `${HELLO_WITH_PRINT}\n// e2e run ${startedAt}\n`);
+  await waitFor("review on save", `/Done in/.test(document.getElementById("status").textContent) && document.getElementById("review-title").textContent.includes("_e2e-stop")`, 30000);
   fake.respond = () => "### A. Your current code\nPrints greetings.\n### B. Review\n- [Incorrect] Line 6: print doesn't exist in JavaScript.\n- [Optional] Use template strings.\n### C. Senior engineer's implementation\n```js\nconst greeting = \"Hello, CODE_HERO!\";\nconsole.log(greeting);\n```\n### D. Explanation of changes\nconsole.log is how JavaScript prints.\n### E. Alternative approaches\nNot needed here.\n### F. Practical exercise\nRewrite Task 2 with a template string.\nSAY: Use console.log to print in JavaScript.";
   await evaluate(`document.getElementById("btn-full").click()`);
-  await waitFor("full review rendered", `document.querySelectorAll("#review-body .eng-section").length >= 5`, 20000);
+  await waitFor("full review rendered", `document.getElementById("review-title").textContent.startsWith("Full review") && document.querySelectorAll("#review-body .eng-section").length >= 5`, 20000);
+  check(await evaluate(`document.getElementById("review-title").textContent.includes("_e2e-stop")`), "Full review reviewed the file saved this session (D1), not the newest file on disk");
   const implLabel = await evaluate(`document.querySelector(".impl-check")?.textContent ?? ""`);
   check(implLabel.startsWith("✓"), `Kiritan's implementation was checked ("${implLabel}")`);
   check(await evaluate(`document.querySelectorAll("#review-body .chip.incorrect").length`) >= 1, "finding labels show as colored chips");
@@ -89,5 +100,6 @@ try {
   const quitOk = await app.quit();
   console.log(quitOk ? "  ✔ app quit cleanly" : "  ✖ app had to be killed");
   await fake.close();
+  fs.rmSync(fixtureDir, { recursive: true, force: true });
 }
 process.exit(failed ? 1 : 0);

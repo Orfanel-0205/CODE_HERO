@@ -70,12 +70,17 @@ export class GitCoach {
     throw new Error(`Unknown Git coach action: ${action}`);
   }
 
-  /** The folder to coach: the project you're working in. */
+  /**
+   * The folder to coach: the Pair session's project, else the folder of the "git" recipe's file (M2 Step 3, from
+   * WorkContext: the active window's live file, else the one saved this session). Never another repository.
+   */
   folder() {
     const m = this.mentor;
     const pair = m.teacher?.state?.pair;
     if (pair?.root) return pair.root;
-    const file = m.activeEditor()?.file ?? m.state.lastFile;
+    const bundle = m.contextFor("git");
+    m.lastContext = m.describeBundle(bundle);
+    const file = bundle.file?.file ?? null;
     return file ? path.dirname(file) : null;
   }
 

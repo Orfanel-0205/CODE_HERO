@@ -177,6 +177,9 @@ async function setup(t) {
   const done = [];
   mentor.on("job-done", (j) => done.push(j));
   await mentor.start({ watch: false, warmUp: false });
+  // D1 (M2 Step 1): hello.js was saved this session, so a NORMAL question attaches it (the control below). Before
+  // Step 1 Kiritan guessed it as the newest file on disk; that guess no longer exists.
+  mentor.state.lastFile = path.join(root, "lessons", "01", "hello.js");
   t.after(async () => {
     await mentor.shutdown();
     fs.rmSync(root, { recursive: true, force: true });

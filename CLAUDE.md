@@ -44,7 +44,7 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
   - VS Code extension in `kiritan-vscode/` (plain CommonJS, no dependencies, pure logic in `lib.js`). Installed locally as `code-hero.kiritan-vscode`.
   - It talks to `mentor/bridge.js`: 127.0.0.1 with a token, address in `~/.code-hero/bridge.json`.
   - The brain keeps `mentor.editor` (open file, unsaved content, selection, diagnostics) and `mentor.lastTerminal`.
-  - After changing the extension: `cd kiritan-vscode && node scripts/package.mjs && code --install-extension dist/kiritan-vscode-<version>.vsix --force` (currently 0.4.0). Bump the version for real releases. VS Code must reload to run the new version.
+  - After changing the extension: `cd kiritan-vscode && node scripts/package.mjs && code --install-extension dist/kiritan-vscode-<version>.vsix --force` (0.4.0 installed; the source is 0.5.0 since M2 Step 2, and the learner installs it after review). Bump the version for real releases. VS Code must reload to run the new version.
   - `lessons/phase-1-javascript/jsconfig.json` plus root `@types/node` make VS Code flag `print` as an error.
   - Real-VS-Code test: `node mentor/tests/e2e/vscode.e2e.mjs`. Since 2026-11-29 it runs in its own dedicated VS Code instance and never opens anything in the user's VS Code.
 - **Phase 3 (2026-11-11):**
@@ -243,6 +243,99 @@ A free local AI pair programmer, built for the learner on 2026-11-09. It's a flo
       - The voice timeout (2026-11-29 12:02–12:09) is an UNRESOLVED intermittent failure, correlated only with a run below ~20% battery. It's not labeled flaky.
         - stop, smoke and voice print voice diagnostics on every run (`voiceDiagnostics`): battery, power source, the engine's device from its own log (`voicevox.engineDiagnostics`; "unavailable" when the app didn't start the engine), readiness and stage timings.
         - Never change timeouts or pick a GPU as a fix without evidence.
+  - **Step 1 (done 2026-11-30, NOT committed; the extension still sends legacy until Step 2):**
+    - `workcontext.js` (`WorkContext`, owned by `Mentor` as `mentor.workContext`) is the ONLY copy of context state, in memory only:
+      - protocol-2 sessions: one seq per session; at most 8 (the least recently seen is evicted); 64 tombstones keep a removed window's last seq, so its old messages can't be replayed;
+      - the active window (`focusFloor`: a focus gain wins only if its time ≥ the last winner's; `focusAt` is believed only within 60 s before / 5 s after arrival, otherwise the arrival time; ties go to the later arrival);
+      - editor states live / unshared / none / deleted (from `exists:false`) / disconnected;
+      - terminal runs tagged with session + workspace folder (10 min, 3 per window; `order` breaks same-millisecond ties);
+      - the D1 last-saved file; legacy (C1).
+    - `core.js`: `editor`, `editorConnected`, `lastTerminal` and `state.lastFile` are thin wrappers. The `editorConnected` setter is `simulateConnection` (for older tests), and `state.lastFile = x` is `noteSaved(x)`. `newestFile()` is gone. `activeEditor()` delegates (no 30-minute rule).
+    - Bridge:
+      - The `X-Kiritan-Session` header is the window's heartbeat on GET routes. On `/context`, `/focus` and `/terminal`, only a message that passes every check counts as a sign of life, so a refused message changes nothing, not even last-seen.
+      - Answers are `200 {ok, applied, reason?}` (`stale`, `legacy-blocked`); malformed → 400. `/focus` is new.
+      - seq or session without `protocol: 2` → 400 (never treated as legacy). `state: null` → 400.
+    - The server re-checks the extension's secret-file regex (an exact copy; a test compares the source text and the behavior).
+    - Tests: `tests/workcontext.test.js` (fake clock, direct calls) + `tests/workcontext-bridge.test.js` (real HTTP, `deps.now`). For no-mutation checks, compare `stateForTests()` before and after, after calling `mentor.sweepEditors()` so the 2 s timer can't change the state in between.
+    - Deliberate breaks, each red and then restored by hash: no seq comparison → R1; seq across sessions → R5; clearing the active window on focus loss → R7; legacy allowed when no window is connected → L2; no server secret check → secret tests; heartbeat before validation → boundary tests.
+    - **Found 2026-11-30:** the dedicated test VS Code (then the INSTALLED `Code.exe`) wrote the learner's REAL `~/.vscode/argv.json` at 11:14:07, 2 s after it launched.
+      - VS Code puts `argv.json` at `$VSCODE_PORTABLE/argv.json`, else `<home>/.vscode/argv.json`; `--user-data-dir` doesn't move it.
+      - On every start it rewrites `"enable-crash-reporter"` there to match that instance's telemetry level.
+      - The installed copy can't be portable: its product.json has `"target": "user"`, so VS Code deletes `VSCODE_PORTABLE`.
+      - Non-portable instances also update the taskbar jump list and Windows Recent items, and register `vscode://` (all guarded by `isPortable` in `mainImpl.js`).
+      - Never infer or print that file's content; metadata only (the learner's rule).
+      - The learner's Recent items hold 20 `_e2e-vscode-*` shortcuts from the old `code -r` era. **Leave them** (the learner's decision), and never touch the jump list.
+    - **The fix (approved; Phases A + B, 2026-11-30, NOT committed):**
+      - **The copy:** `npm run setup:vscode-test` (dry run; `-- --yes` installs) puts the official ZIP of VS Code **1.148.0 / commit `661626d0e7…`** (405.7 MB, SHA-256 from Microsoft's update API) into the Git-ignored `mentor/tools/vscode-test/1.148.0`, after:
+        - ZIP-name checks before extracting;
+        - Windows' `tar.exe`, then an exact-file-list check;
+        - `product.json` with no `"target"`;
+        - the Microsoft signature.
+
+        It never runs the program. The final move retries EPERM for up to 30 s (needed: about 0.5 s on the first real install).
+      - **The launcher:** `tests/e2e/vscode-instance.mjs` starts ONLY that copy. Each run has its own `portable/` (`VSCODE_PORTABLE`), `user/`, `extensions/` and `home/` (`USERPROFILE`, `HOME`, `HOMEDRIVE`/`HOMEPATH`), and no inherited `VSCODE_*`/`ELECTRON_*`.
+        - `verifyPortableCopy` and `checkLaunchPlan` run before the process is created.
+        - The run is accepted only once `argv.json` appears in the run's `portable/` (20 s); otherwise it kills the tree and fails.
+      - **The monitor:** `tests/e2e/normal-vscode.mjs` is metadata-only (stat, readdir, watch; a test checks its code). `vscode.e2e.mjs` fails on any change to `~/.vscode`, a fixture-named Recent item or a jump-list file.
+        - `%APPDATA%\Code` changes are "not attributable" while the learner's own VS Code runs. It hosts Claude Code, so it usually does.
+      - Unit tests: `tests/setup-vscode-test.test.js`, `tests/vscode-launcher.test.js`.
+      - **The real run of the new launcher is still pending the learner's decision** (their VS Code was open).
+  - **Step 2 (done 2026-11-30, NOT committed): extension 0.5.0, protocol 2.** Built from source; the learner installs the `.vsix` and reloads VS Code after review. Never install it into their VS Code yourself.
+    - The protocol logic lives in `kiritan-vscode/lib.js`, so it's testable without VS Code:
+      - `newSessionId` (one per extension host; a reload makes a new one);
+      - `createStateChannel` (seq assigned at send time, and one message at a time: otherwise a newer context arriving first makes an older focus message stale, and the window never becomes active);
+      - `describeEditor` (live / unshared {sensitive, not-a-file, paused} with NO path / none / `exists:false`);
+      - `initialFocus`;
+      - `bridgeRequest` (the `X-Kiritan-Session` header on every request).
+    - `extension.js`:
+      - focus via `onDidChangeWindowState`, plus the current focus on connect;
+      - delete/rename events and the 20 s heartbeat recheck the active file;
+      - pause sends `unshared/paused` once;
+      - `deactivate` sends `none` (best effort, 1 s).
+    - Core (protocol 2 only), `workcontext.js` `validateFileUri` / `checkProvenance` / `isTooBroadWorkspace`:
+      - the URI must be the `file://` URI of exactly the path (VS Code writes `file:///c%3A/...`);
+      - content, SHA-256 and UTF-8 bytes must agree, and the selection and cursor must be inside the content: mismatch → 400;
+      - problems past the end are dropped;
+      - drive-root, home and secret-folder workspace claims are dropped;
+      - `editor.workspaceFolder` is recorded.
+    - Bridge `/stats` contexts carry `protocol` and `state` (metadata only).
+    - The real-VS-Code e2e sets `KIRITAN_TEST_FOCUS=assume-focused` in its own environment; the launcher passes it through unchanged. A background-started window may never get OS focus, and the extension honors the variable only with `KIRITAN_BRIDGE_FILE`. It checks protocol 2 throughout and that opening `.env` clears the active file (no path, no content to the AI).
+    - Tests: `kiritan-vscode/test/lib.test.js` (+10) and `mentor/tests/extension-protocol.test.js` (12: drives the extension's own lib against the real bridge with a fake clock). Step 1 test helpers now add the URI/hash/size.
+    - Not done (in the plan's Step 2 line, but outside the approved scope): "no file content with plan".
+    - Two-window focus has a manual checklist in m2-baseline.md.
+  - **Step 3 (done 2026-11-30, NOT committed): context assembly, recipes, budgets, the lesson-check cache.**
+    - `WorkContext.assemble(task, { exclude, file, errorFile, run, selection, problem, lessonText, center, codeTypes, contextTokens, answerTokens, reserveText, read, checkSettings })` is THE way AI tasks get context.
+      - `RECIPES` (16 tasks) says what each may attach. An unknown task throws (fail closed).
+      - `pickFile` / `resolveFile`: the validated editor content, or disk inside CODE_HERO only (via core's `readOwnFile`); never a secret file, never a VS Code command's own copy of the content.
+      - Results carry `included` / `excluded` / `truncated` / `budget`. Core keeps labels and sizes of the last one in `mentor.lastContext` (never contents).
+    - Core helpers:
+      - `contextFor(task, opts)` (adds the reader and check settings);
+      - `currentFile()` (the editor's code file, else D1: the one rule Review last, Run tests, Teach, Pair and Code with me use);
+      - `codeFor(file)` (no override parameter any more);
+      - `errorFileFor(run)` (the error's file, inside that run's workspace);
+      - `fitEvidence(parts, bundle)` (the check result first: its first line plus the END of the output; then tests, then the code reader);
+      - `bundleFacts`;
+      - `checkForQuestion` (the ONLY reader of the cache).
+    - **Measured on gemma3:4b / Ollama 0.40.19:**
+      - characters per token: numbered code 2.54, terminal 2.57, code 2.82, prose 4.68. `CHARS_PER_TOKEN = 2.5`; the old ÷3.5 undercounted code by about 38%;
+      - a prompt longer than `num_ctx` is REFUSED (no answer at all);
+      - a prompt that leaves too little room gets its answer cut (`done_reason: "length"`).
+      - So: prompt ≤ (num_ctx − answer) × 0.9. The worst-case assembled prompts use 61–78% of the room (`measure-fit.mjs` in the scratchpad: synthetic data, WorkContext + prompts only, no Mentor).
+    - The D5/C3 cache:
+      - typed questions only; key = file + SHA-256 of the content + `checkSettings()` (verify settings + sandbox state and tier); at most 20 entries; memory only; `cachedCheck` returns a copy;
+      - labelled "cached from HH:MM (content unchanged since)" / "NOT run again now";
+      - `provedWorking` is false for cached evidence (CB3); Review, Run tests, Debug and the re-check always run fresh (CB2).
+      - **Tests that compare runs must `await mentor.sandboxChecking` first**: the sandbox's state is part of the key, so its background self-test finishing changes the key once.
+    - Behavior changes (intended, listed in m2-baseline.md):
+      - commands' content isn't used (the extension sends its context first for Review/Explain/Teach/Guided);
+      - terminal auto-explain needs an eligible run;
+      - Debug pairs a terminal error with its own file;
+      - the planner's AI gets only the goal (where to build is still decided locally);
+      - plan build steps share a project's tree only inside CODE_HERO;
+      - Code with me refuses a file too big to rewrite whole, and sends only test files named after the target;
+      - a too-big editor file isn't read from disk instead.
+    - Tests: `tests/context-assembly.test.js` (21). Deliberate breaks, each red and restored by hash: exclusions ignored, no file budget, the cache never hits, cached evidence counted as proof, the planner tree sent again, no eligibility re-check, Debug pairing with the open file.
+    - D1 changed the stop e2e: Full review now needs a file saved this session, so the suite saves `lessons/_e2e-stop/hello.js` (with a per-run marker, or the watcher's hash check ignores an identical leftover) and deletes it. Before, it reviewed the learner's newest real lesson file.
 - After changing any UI, look at a screenshot from the e2e test. A test once passed while the evidence bar was invisible.
 - **Test safety (the learner's rule, 2026-11-29):**
   - Passing assertions don't establish side-effect isolation.

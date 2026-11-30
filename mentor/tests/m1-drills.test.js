@@ -150,12 +150,19 @@ test("drill 3: with Groq READY, every private job type (and an unknown kind with
   const hello = path.join(k.root, "lessons/phase-1-javascript/01-hello/hello.js");
   const math = k.write("projects/calc/math.js", "function add(a, b) {\n  return a - b;\n}\n\nmodule.exports = { add };\n");
   k.mentor.deps.captureScreen = async () => ({ imageBase64: "iVBORw0KGgo=", lines: ["TypeError: x is not a function"] });
+  // M2 Step 3: the terminal and 💡 problem jobs only run with context Kiritan really received: an eligible failed run
+  // (the active window's, inside its workspace) and a problem VS Code still reports. So the drill provides both.
+  k.mentor.setEditorContext({ file: hello, content: fs.readFileSync(hello, "utf8"), workspaceFolders: [path.dirname(hello)], diagnostics: [{ line: 1, severity: "error", message: "Cannot find name 'print'.", source: "ts" }] });
+  const autoReview = k.mentor.state.autoReview;
+  k.mentor.state.autoReview = false; // registered here, explained by the job below (not twice)
+  const { run } = k.mentor.handleTerminalRun({ commandLine: "node hello.js", output: "ReferenceError: print is not defined", cwd: path.dirname(hello), exitCode: 1 });
+  k.mentor.state.autoReview = autoReview;
   const jobs = [
     k.mentor.ask("why does my code print nothing?"),
     k.mentor.reviewFile(hello),
     k.mentor.reviewFile(hello, { reviewMode: "engineering" }),
     k.mentor.enqueue({ type: "explain", file: hello, code: 'print("Hello")', name: "print", startLine: 1 }),
-    k.mentor.enqueue({ type: "terminal", run: { commandLine: "node hello.js", output: "ReferenceError: print is not defined", cwd: path.dirname(hello), exitCode: 1 }, errorText: "ReferenceError: print is not defined" }),
+    k.mentor.enqueue({ type: "terminal", run, errorText: "ReferenceError: print is not defined" }),
     k.mentor.enqueue({ type: "guided", goal: "print a greeting", file: hello }),
     k.mentor.enqueue({ type: "problem", file: hello, problem: { line: 1, message: "Cannot find name 'print'.", severity: "error", source: "ts" } }),
     k.mentor.lookAtScreen({ countdown: 0 }),

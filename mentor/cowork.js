@@ -20,6 +20,7 @@ import { isLessonFile, runNodeTests, syntaxCheckCode } from "./verify.js";
 import { findExercise, runExerciseTests, describeTests, testsProveIt } from "./exercises.js";
 import { analyzeCode } from "./analysis.js";
 import { containsPlaceholder, redactSecrets, moveSecretsToEnv } from "./privacy.js";
+import { estimateTokens, BUDGET_SAFETY, CHARS_PER_TOKEN } from "./workcontext.js";
 
 export const CODE_KINDS = { fix: "Fixing", write: "Writing code in", tests: "Writing tests for", step: "Writing the next step in" };
 const MAX_FILES = 4;
@@ -64,11 +65,12 @@ export class CoWorker {
    * kind: "fix" | "write" | "tests" | "step". file/content default to what's open in VS Code
    * (or your last saved file). force skips the lessons/ question.
    */
-  request({ kind = "fix", file = null, content = null, instruction = "", force = false, source = "window" } = {}) {
+  request({ kind = "fix", file = null, instruction = "", force = false, source = "window" } = {}) {
     const m = this.mentor;
     if (!CODE_KINDS[kind]) return { ok: false, error: `Unknown request: ${kind}` };
-    const editor = m.editorCodeFile();
-    const target = file ? path.resolve(file) : editor?.file ?? m.state.lastFile;
+    // M2 Step 3: the active window's code file, else the one saved this session (WorkContext's one rule). The content
+    // is assembled when the task runs (the validated editor or CODE_HERO's disk), never taken from a request.
+    const target = file ? path.resolve(file) : m.currentFile({ codeOnly: true });
     if (!target) return this.refuse("Open a file in VS Code (or save one) first, so I know where to write.");
     if (!this.isWritable(target)) {
       return this.refuse(this.inEditorWorkspace(target)
@@ -80,7 +82,7 @@ export class CoWorker {
       return this.refuse("Tell me what to write: put a comment like // returns the biggest number in the list on the line, click it, then ask again. Or select some code.");
     }
     if (isLessonFile(target, m.root) && !force) {
-      this.gate = { kind, file: target, content, instruction };
+      this.gate = { kind, file: target, instruction };
       const view = { kind, file: m.label(target), message: "This is a lesson, so writing it yourself is how you learn it. Want a hint first, or should I write it?" };
       m.emit("code-gate", view);
       m.pushEditorEvent?.("gate", view);
@@ -88,7 +90,7 @@ export class CoWorker {
       return { ok: true, gated: true };
     }
     this.gate = null;
-    m.enqueue({ type: "task", file: target, run: (signal) => this.run({ kind, file: target, content, instruction, source }, signal) });
+    m.enqueue({ type: "task", file: target, run: (signal) => this.run({ kind, file: target, instruction, source }, signal) });
     return { ok: true };
   }
 
@@ -138,7 +140,9 @@ export class CoWorker {
   }
 
   inEditorWorkspace(file) {
-    const folders = this.mentor.activeEditor()?.workspaceFolders ?? [];
+    // M2 Step 1: the folders of the window Kiritan knows (kept while it's silent, so the refusal can say "through VS
+    // Code"); writing there still needs a connected VS Code (isWritable).
+    const folders = this.mentor.workContext.knownWorkspaceFolders();
     const norm = (p) => path.resolve(p).toLowerCase();
     return folders.some((folder) => {
       const rel = path.relative(norm(folder), norm(file));
@@ -153,33 +157,47 @@ export class CoWorker {
 
   // ---------- 2 + 3. Writing and checking ----------
 
-  async run({ kind, file, content, instruction, source }, signal) {
+  async run({ kind, file, instruction, source }, signal) {
     const m = this.mentor;
     const started = Date.now();
-    const code = m.codeFor(file, content);
     const label = m.label(file);
     const ext = path.extname(file).toLowerCase();
     const language = { ".py": "Python", ".php": "PHP", ".html": "HTML", ".css": "CSS", ".ts": "TypeScript" }[ext] ?? "JavaScript";
     const isJs = [".js", ".mjs", ".cjs"].includes(ext);
     const model = m.activeModel();
-
-    // Real facts for the prompt: VS Code's problems, the code reader, the exercise's tests.
-    const editor = m.activeEditor();
-    const problems = [];
-    if (editor?.file === file) for (const d of editor.diagnostics ?? []) problems.push(`line ${d.line}: ${d.message}`);
-    if (isJs) {
-      try { for (const mistake of analyzeCode(code).mistakes) problems.push(`line ${mistake.line}: ${mistake.message}`); } catch { /* unparsable: the syntax check will say */ }
+    const ctx = m.context(model);
+    let code;
+    try {
+      code = m.codeFor(file); // the validated editor content or CODE_HERO's disk (M2 Step 3)
+    } catch (err) {
+      return this.refuse(err.message);
     }
+    const maxTokens = Math.min(4000, Math.max(1500, Math.round(code.length / 2) + 800));
+
+    // The exercise's tests (run HERE, before writing): the "relevant test context".
     const exercise = findExercise(file);
     const testsBefore = exercise ? await runExerciseTests(exercise, { content: code, signal, sandbox: m.sandbox }) : null;
     if (testsBefore) m.audit?.record("code.run", { what: "exercise tests (before writing)", file: label, sandboxed: Boolean(testsBefore.sandboxed), ran: testsBefore.ran, passed: testsBefore.passed ?? 0, total: testsBefore.total ?? 0, denials: testsBefore.denials ?? [] });
     const testFileLabel = kind === "tests" ? m.label(path.join(path.dirname(file), `${path.basename(file, ext)}.test${ext || ".js"}`)) : "";
-    const messages = prompts.codeTaskMessages({
-      kind, instruction, fileLabel: label, codeLanguage: language, code,
-      problems: [...new Set(problems)].slice(0, 12).join("\n"),
-      testsText: testsBefore ? describeTests(testsBefore, exercise) : "",
-      projectFiles: this.siblingNames(file), testFileLabel, ctx: m.context(model),
-    });
+    const testsText = testsBefore ? describeTests(testsBefore, exercise) : "";
+    // Test files that belong to THIS file (never the rest of the folder or workspace).
+    const projectFiles = this.siblingNames(file).filter((n) => n.startsWith(`${path.basename(file, ext)}.test.`) || n.startsWith(`${path.basename(file, ext)}.spec.`));
+    const build = (codeText, problemsText) => prompts.codeTaskMessages({ kind, instruction, fileLabel: label, codeLanguage: language, code: codeText, problems: problemsText, testsText, projectFiles, testFileLabel, ctx });
+
+    // M2 Step 3: the "code" recipe: the target file (ALL of it, since it's rewritten, or the task refuses), its
+    // validated VS Code problems, and its tests. Never the terminal, never the rest of the workspace.
+    const bundle = m.contextFor("code", { file, contextTokens: m.config.engineeringContextSize, answerTokens: maxTokens, reserveText: m.promptChars(build("", "")) });
+    if (!bundle.code) {
+      const why = bundle.excluded.find((e) => e.source === "file")?.reason ?? "it isn't available";
+      return this.refuse(`I can't write ${label} with the local model: ${why}. Ask about one part of it instead.`);
+    }
+    m.lastContext = m.describeBundle(bundle);
+    // Real facts for the prompt: VS Code's problems (validated, this file only) and the code reader.
+    const problems = bundle.problems.map((d) => `line ${d.line}: ${d.message}`);
+    if (isJs) {
+      try { for (const mistake of analyzeCode(code).mistakes) problems.push(`line ${mistake.line}: ${mistake.message}`); } catch { /* unparsable: the syntax check will say */ }
+    }
+    const messages = build(code, [...new Set(problems)].slice(0, 12).join("\n"));
 
     const route = m.chooseBrain("code", messages);
     const title = `✍ ${CODE_KINDS[kind]} ${label}`;
@@ -187,7 +205,7 @@ export class CoWorker {
     const answer = await m.askAI({
       kind: "code", model, messages, route, signal, engineering: true,
       contextSize: m.config.engineeringContextSize,
-      maxTokens: Math.min(4000, Math.max(1500, Math.round(code.length / 2) + 800)),
+      maxTokens,
     });
 
     const parsed = prompts.parseCodeProposal(answer.raw, label);
@@ -268,19 +286,32 @@ export class CoWorker {
     const model = m.activeModel();
     const step = plan.steps[stepIndex];
     const label = m.label(root);
-    const existing = this.projectFiles(root);
-    // The files this step names (and package.json) are sent in full, within a budget that fits Groq's free limit.
+    const ctx = m.context(model);
+    // M2 Step 3: a project Kiritan is building inside CODE_HERO/projects shares its own file list and the files this step
+    // names. YOUR project outside CODE_HERO shares neither: its file tree needs the Step 4 checkbox (D4).
+    const shareProject = m.isInsideRoot(root);
+    const existing = shareProject ? this.projectFiles(root) : [];
     const wanted = new Set([...(step.files ?? []), "package.json"].map((f) => f.replace(/\\/g, "/").replace(/^\.?\//, "")));
+    // The files this step names (and package.json) are sent in full, within the measured budget (8,192 tokens minus the
+    // 4,000-token answer, 10% kept free; at most 6,000 characters, as before).
+    const reserve = m.promptChars(prompts.buildStepMessages({ plan, step, index: stepIndex, existingTree: existing.join("\n"), existingFiles: [], projectLabel: label, ctx }));
+    let budget = Math.min(6000, Math.floor((Math.floor((m.config.engineeringContextSize - 4000) * BUDGET_SAFETY) - estimateTokens(reserve)) * CHARS_PER_TOKEN));
     const existingFiles = [];
-    let budget = 6000;
+    const skipped = [];
     for (const rel of existing) {
       if (!wanted.has(rel)) continue;
       const code = fs.readFileSync(path.join(root, rel), "utf8");
-      if (code.length > budget) continue;
+      if (code.length > budget) { skipped.push(rel); continue; }
       existingFiles.push({ path: rel, code });
       budget -= code.length;
     }
-    const messages = prompts.buildStepMessages({ plan, step, index: stepIndex, existingTree: existing.join("\n"), existingFiles, projectLabel: label, ctx: m.context(model) });
+    m.lastContext = {
+      task: "build", file: null, included: [shareProject ? "project-files" : null, existingFiles.length ? "step-files" : null].filter(Boolean),
+      excluded: shareProject ? [] : [{ source: "project-tree", reason: "your own project's file tree is shared only with the Step 4 checkbox (D4)" }],
+      truncated: skipped.length ? [{ source: "step-files", originalChars: skipped.length, includedChars: 0, detail: `${skipped.length} named file(s) didn't fit and weren't sent: ${skipped.join(", ")}` }] : [],
+      check: "none", budget: null,
+    };
+    const messages = prompts.buildStepMessages({ plan, step, index: stepIndex, existingTree: existing.join("\n"), existingFiles, projectLabel: label, ctx });
     const route = m.chooseBrain("code", messages);
     const title = `🏗 Step ${stepIndex + 1}: ${step.text}`.slice(0, 140);
     m.emit("job-start", { kind: "code", title, model: m.brainLabel(route, model), brain: route.cloud ? "cloud" : "local", file: label, code: null, codeLanguage: null });

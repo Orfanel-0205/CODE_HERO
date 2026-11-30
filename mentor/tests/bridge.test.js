@@ -105,7 +105,8 @@ test("bridge isolation: every request is counted at the bridge's first line, rej
   assert.equal(res.body.received, 5, "all 5 /context requests were counted, 4 of them rejected (asking for /stats isn't counted)");
   assert.deepEqual(res.body.byRoute, { "/context": 5 });
   assert.deepEqual(res.body.byStatus, { 200: 1, 400: 1, 401: 1, 403: 2 });
-  assert.deepEqual(res.body.contexts, [{ file, workspaceFolders: [path.dirname(file)], bytes: content.length }], "only the accepted one, as metadata");
+  // M2 Step 2: each entry also says which protocol and state it used (still metadata only).
+  assert.deepEqual(res.body.contexts, [{ protocol: "legacy", state: "live", file, workspaceFolders: [path.dirname(file)], bytes: content.length }], "only the accepted one, as metadata");
   assert.ok(!JSON.stringify(res.body).includes(marker), "no file contents in the stats");
   assert.notEqual((await call(plain, { method: "GET", route: "/stats" })).status, 200, "without the test option there is no /stats");
 });
@@ -198,6 +199,9 @@ test("a FAILED `node` command in VS Code's terminal is explained from the exact 
   const hello = write("lessons/01-hello/hello.js", HELLO_WITH_PRINT);
   const output = "C:\\x\\hello.js:6\nprint(a);\n^\n\nReferenceError: print is not defined\n    at Object.<anonymous> (hello.js:6:1)";
   const run = { commandLine: "node hello.js", cwd: path.dirname(hello), exitCode: 1, output };
+  // M2 Step 3 (D2): only a run from the window you're in, inside its workspace, is explained (the extension always
+  // sends its workspace folders with the editor context).
+  await call(bridge, { route: "/context", body: { file: hello, content: HELLO_WITH_PRINT, workspaceFolders: [path.dirname(hello)] } });
 
   assert.equal((await call(bridge, { route: "/terminal", body: run })).status, 200);
   await waitFor(() => done().length === 1, 5000, "the terminal explanation");
@@ -234,7 +238,10 @@ test("'Explain this function' teaches (doesn't rewrite) and numbers lines from t
 test("'Review this file' checks the UNSAVED editor content; 'Full review' gives Engineering mode", async (t) => {
   const { bridge, write, done } = await setup(t);
   const hello = write("lessons/01-hello/hello.js", 'console.log("saved");\n');
-  await call(bridge, { route: "/command", body: { command: "review", file: hello, content: HELLO_WITH_PRINT } });
+  // M2 Step 3: the unsaved content comes from the shared editor state (the extension sends it first), never from the
+  // command's own copy: a copy in the command alone isn't used.
+  await call(bridge, { route: "/context", body: { file: hello, content: HELLO_WITH_PRINT, dirty: true } });
+  await call(bridge, { route: "/command", body: { command: "review", file: hello, content: "THE_COMMAND_COPY_IS_IGNORED" } });
   await waitFor(() => done().length === 1, 5000, "the review");
   assert.equal(done()[0].evidence.headline, "ReferenceError: print is not defined · unsaved changes · reported by the sandboxed run");
   assert.equal(done()[0].reviewMode, "learning");
@@ -257,14 +264,17 @@ test("a guided session plans small steps and keeps the important code for YOU to
   assert.match(chatPrompts().at(-1), /STEP 1:/);
 });
 
-test("files outside CODE_HERO are only used when VS Code sends their content", async (t) => {
+test("files outside CODE_HERO are only used when VS Code shares them as the active file (M2 Step 3: a command's own copy isn't enough)", async (t) => {
   const { bridge } = await setup(t);
   const outside = path.join(os.tmpdir(), "somewhere-else", "app.js");
   const refused = await call(bridge, { route: "/command", body: { command: "review", file: outside } });
   assert.equal(refused.status, 400);
   assert.match(refused.body.error, /needs the file's content/);
-  const accepted = await call(bridge, { route: "/command", body: { command: "review", file: outside, content: "const x = 1;\n" } });
-  assert.equal(accepted.status, 200);
+  const copyOnly = await call(bridge, { route: "/command", body: { command: "review", file: outside, content: "const x = 1;\n" } });
+  assert.equal(copyOnly.status, 400, "the command's own copy isn't validated context");
+  await call(bridge, { route: "/context", body: { file: outside, content: "const x = 1;\n" } });
+  const accepted = await call(bridge, { route: "/command", body: { command: "review", file: outside } });
+  assert.equal(accepted.status, 200, "(control: shared as the active file, it's used)");
   const unknown = await call(bridge, { route: "/command", body: { command: "delete-everything" } });
   assert.equal(unknown.status, 400);
 });
